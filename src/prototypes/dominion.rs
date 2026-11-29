@@ -8,12 +8,9 @@
 //! shaken, rout and flee off the map. Independents are a third side that
 //! fights Blue and Red but not each other. A planet changes hands once its
 //! garrison is gone and an enemy fleet has held it for a few seconds.
-//! Influence patches (weight = ships × weight per ship, reach = reach per
-//! weight × weight) show who dominates where.
-//!
-//! One Voronoi diagram: planets and fleets are its sites (fleets move,
-//! weighted by ships, so a big fleet claims more space). Highways are the
-//! Delaunay edges between planets; fleets only travel along them.
+//! The Voronoi diagram is fixed: its cells are the map's sites, and planets
+//! and ships don't change them. Highways are the Delaunay edges between
+//! planets; fleets only travel along them.
 //!
 //! Supply: three resources, ammo, food and parts, with no global purse.
 //! Each point of a planet's size produces one kind (its icons) into the
@@ -120,10 +117,6 @@ pub const REBELS_PER_SIZE: f32 = 10.0;
 /// The prototype's sliders.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tuning {
-    /// Voronoi weight each ship adds to its fleet's cell.
-    pub weight_per_ship: f32,
-    /// Voronoi weight of a planet's cell per point of size.
-    pub planet_weight: f32,
     /// Seconds to build one ship at a value-1 planet (value 3 is 3× faster).
     pub secs_per_ship: f32,
     /// Fleet speed, pixels a second on a 720-wide map.
@@ -210,8 +203,6 @@ impl Default for Tuning {
         // Building must stay slower than a fleet in range can kill: 60 ships
         // firing at the front kill about 0.5 ships a second.
         Self {
-            weight_per_ship: 0.1,
-            planet_weight: 0.5,
             secs_per_ship: 15.0,
             speed: 15.0,
             combat_speed: 3.0,
@@ -367,8 +358,6 @@ pub struct Fleet {
     pub mothership: Option<u32>,
     /// A mothership's launched ships (run by the mothership, not the player).
     pub wing_of: Option<u32>,
-    /// Supply ships only: held up at the edge of the other side's cells.
-    pub waiting: bool,
     /// Combat ships.
     pub ships: u32,
     /// Supply ships.
@@ -391,10 +380,6 @@ impl Fleet {
     /// Combat ships, the flagship counting as `flagship_ships`.
     pub fn strength(&self, t: &Tuning) -> f32 {
         self.ships as f32 + if self.captain.is_some() { t.flagship_ships - 1.0 } else { 0.0 }
-    }
-
-    pub fn weight(&self, t: &Tuning) -> f32 {
-        self.strength(t) * t.weight_per_ship
     }
 
     /// Has combat ships (a convoy of supply ships alone doesn't).
@@ -739,7 +724,6 @@ impl Dominion {
             captain: None,
             mothership: None,
             wing_of: None,
-            waiting: false,
             ships,
             supply: 0,
             formation: Formation::Line,
@@ -881,7 +865,6 @@ impl Dominion {
         let Some(i) = self.fleet_index(id).filter(|i| self.fleets[*i].controllable()) else { return false };
         self.fleets[i].home = None;
         self.fleets[i].joining = None;
-        self.fleets[i].waiting = false;
         self.route_to(i, to)
     }
 
@@ -1341,7 +1324,6 @@ impl Dominion {
         self.capture(DT);
         self.unrest(DT);
         self.run_convoys(DT);
-        self.hold_convoys();
         self.supply_timer += DT;
         if self.supply_timer >= SUPPLY_SECS - 1e-4 {
             self.supply_timer = 0.0;
@@ -1635,9 +1617,7 @@ impl Dominion {
             match goal {
                 Some((at, division)) if at.distance(f.pos) <= reach => joins.push((f.ship_ids.clone(), division)),
                 Some((at, _)) => {
-                    if !f.waiting {
-                        self.route_to(i, at);
-                    }
+                    self.route_to(i, at);
                 }
                 None if f.armed() => {
                     // A reinforcement with nobody left to join: it stays.
@@ -1672,59 +1652,12 @@ impl Dominion {
         self.sync();
     }
 
-    /// Whether a supply ship of `owner` may be at `p`: anywhere but in the
-    /// other side's cells.
-    fn passable(&self, inf: &Influence, owner: Owner, p: Vec2) -> bool {
-        let other = |o: Owner| matches!(o, Owner::Side(_)) && o != owner;
-        match inf.at(p) {
-            Some(Site::Planet(i)) => !other(self.planets[i].owner),
-            Some(Site::Fleet(i)) => !other(self.fleets[i].owner),
-            None => true,
-        }
-    }
-
-    /// Fleets of supply ships alone stop at the edge of the other side's
-    /// cells and go on once the way is clear.
-    fn hold_convoys(&mut self) {
-        if !self.fleets.iter().any(|f| !f.armed() && f.mothership.is_none() && !f.route.is_empty()) {
-            return;
-        }
-        let inf = Influence::new(self);
-        let unit = self.unit();
-        for i in 0..self.fleets.len() {
-            let f = &self.fleets[i];
-            if f.armed() || f.mothership.is_some() || f.route.is_empty() {
-                continue;
-            }
-            let Some(anchor) = self.world.get::<Division>(f.division).map(|d| d.anchor * unit) else { continue };
-            let next = f.route[0];
-            let ahead = anchor + (next - anchor).normalize_or_zero() * 5.0 * self.scale();
-            let clear = self.passable(&inf, f.owner, ahead);
-            if !clear && !f.waiting {
-                self.fleets[i].waiting = true;
-                if let Some(mut d) = self.world.get_mut::<Division>(self.fleets[i].division) {
-                    d.order = Order::Hold;
-                }
-            } else if clear && f.waiting {
-                self.fleets[i].waiting = false;
-                self.next_leg(i);
-            } else if !clear {
-                // Still blocked: stay put whatever else asked it to move.
-                if let Some(mut d) = self.world.get_mut::<Division>(self.fleets[i].division) {
-                    d.order = Order::Hold;
-                }
-            }
-        }
-    }
-
     /// Each fleet's supply ships keep as close behind it as they can: just
-    /// behind the rear rank, or, if that is in the other side's cells, the
-    /// furthest point toward it that isn't.
+    /// behind the rear rank.
     fn position_supply(&mut self) {
         if !self.fleets.iter().any(|f| f.armed() && f.supply > 0) {
             return;
         }
-        let inf = Influence::new(self);
         let unit = self.unit();
         let spacing = self.battle.spacing;
         let mut slots: Vec<(Entity, Vec2)> = Vec::new();
@@ -1734,16 +1667,7 @@ impl Dominion {
             let n = train.len() as f32;
             for (k, e) in train.into_iter().enumerate() {
                 let local = Vec2::new(d.depth - crate::sim::SUPPLY_TRAIL * spacing, (k as f32 - (n - 1.0) / 2.0) * 1.5 * spacing);
-                let ideal = d.to_world(local) * unit;
-                let target = if self.passable(&inf, f.owner, ideal) {
-                    ideal
-                } else {
-                    (0..8)
-                        .rev()
-                        .map(|s| f.pos + (ideal - f.pos) * (s as f32 / 8.0))
-                        .find(|p| self.passable(&inf, f.owner, *p))
-                        .unwrap_or(f.pos)
-                };
+                let target = d.to_world(local) * unit;
                 slots.push((e, d.to_local(target / unit)));
             }
         }
@@ -2061,43 +1985,22 @@ impl Dominion {
     }
 }
 
-/// A cell of the map's one Voronoi diagram.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Site {
-    Planet(usize),
-    Fleet(usize),
-}
-
-/// Planets and fleets as the sites of one multiplicatively weighted
-/// Voronoi diagram: a planet weighs size × planet weight, a fleet ships ×
-/// weight per ship, and every point belongs to the site with the lowest
-/// distance ÷ weight.
-pub struct Influence {
-    bases: Vec<Vec2>,
+/// The map's fixed Voronoi cells: each point belongs to the nearest of the
+/// map's sites. Planets and ships don't change them.
+pub struct Cells {
+    sites: Vec<Vec2>,
     weights: Vec<f32>,
-    sites: Vec<Site>,
     metric: Metric,
 }
 
-impl Influence {
+impl Cells {
     pub fn new(d: &Dominion) -> Self {
-        let mut s = Self { bases: Vec::new(), weights: Vec::new(), sites: Vec::new(), metric: d.cfg.metric };
-        for (i, p) in d.planets.iter().enumerate() {
-            s.bases.push(p.pos);
-            s.weights.push(p.value as f32 * d.tuning.planet_weight);
-            s.sites.push(Site::Planet(i));
-        }
-        for (i, f) in d.fleets.iter().enumerate() {
-            s.bases.push(f.pos);
-            s.weights.push(f.weight(&d.tuning));
-            s.sites.push(Site::Fleet(i));
-        }
-        s
+        Self { sites: d.sites.clone(), weights: vec![1.0; d.sites.len()], metric: d.cfg.metric }
     }
 
-    /// The cell `p` lies in (none only when no site has weight).
-    pub fn at(&self, p: Vec2) -> Option<Site> {
-        weighted_scores(&self.bases, &self.weights, p, self.metric).owner.map(|i| self.sites[i])
+    /// The index of the site whose cell `p` lies in (none outside the map's sites).
+    pub fn at(&self, p: Vec2) -> Option<usize> {
+        weighted_scores(&self.sites, &self.weights, p, self.metric).owner
     }
 }
 
@@ -2485,13 +2388,13 @@ pub fn render(d: &Dominion, background: &Canvas, view: &View, opts: &DrawOptions
     // borders stay smooth.
     let step = opts.step.max(1);
     let (gw, gh) = (w.div_ceil(step), h.div_ceil(step));
-    let inf = Influence::new(d);
+    let cells_of = Cells::new(d);
     let world = Vec2::new(d.cfg.w as f32, d.cfg.h as f32);
     let sample = |x: f32, y: f32| {
         let p = view.to_world(Vec2::new(x, y));
-        if p.x < 0.0 || p.y < 0.0 || p.x > world.x || p.y > world.y { None } else { inf.at(p) }
+        if p.x < 0.0 || p.y < 0.0 || p.x > world.x || p.y > world.y { None } else { cells_of.at(p) }
     };
-    let mut cells: Vec<Option<Site>> = vec![None; (gw * gh) as usize];
+    let mut cells: Vec<Option<usize>> = vec![None; (gw * gh) as usize];
     for gy in 0..gh {
         for gx in 0..gw {
             cells[(gy * gw + gx) as usize] = sample((gx * step) as f32 + step as f32 * 0.5, (gy * step) as f32 + step as f32 * 0.5);
@@ -2504,7 +2407,7 @@ pub fn render(d: &Dominion, background: &Canvas, view: &View, opts: &DrawOptions
             .iter()
             .any(|&(nx, ny)| nx < gw && ny < gh && cells[(ny * gw + nx) as usize] != here)
     };
-    let mut fine: Vec<Option<Option<Site>>> = vec![None; (w * h) as usize];
+    let mut fine: Vec<Option<Option<usize>>> = vec![None; (w * h) as usize];
     for gy in 0..gh {
         for gx in 0..gw {
             if !edge_cell(gx, gy) {
@@ -2522,14 +2425,7 @@ pub fn render(d: &Dominion, background: &Canvas, view: &View, opts: &DrawOptions
         for x in 0..w {
             let Some(site) = at(x, y) else { continue };
             let base = c.get(x, y);
-            let mut col = match site {
-                Site::Planet(i) if opts.regions => {
-                    let o = d.planets[i].owner;
-                    Canvas::shade_px(owner_color(o), if matches!(o, Owner::Side(_)) { 0.45 } else { 0.75 })
-                }
-                Site::Planet(_) => base,
-                Site::Fleet(f) => mix(base, tones[f], 0.4),
-            };
+            let mut col = if opts.regions { mix(base, cell_color(site), 0.2) } else { base };
             if opts.borders {
                 let right = if x + 1 < w { at(x + 1, y) } else { Some(site) };
                 let down = if y + 1 < h { at(x, y + 1) } else { Some(site) };
@@ -2795,8 +2691,6 @@ pub fn status(d: &Dominion, selected: &[Entity], planet: Option<usize>) -> Strin
         let gone = if d.revolts[side] > 0 { format!("{gone} · {} planets lost to revolts", d.revolts[side]) } else { gone };
         let transit = d.fleets.iter().filter(|f| f.owner == o && f.joining.is_some() && !f.armed()).count();
         let reinforcing: u32 = d.fleets.iter().filter(|f| f.owner == o && f.joining.is_some() && f.armed()).map(|f| f.ships).sum();
-        let waiting = d.fleets.iter().filter(|f| f.owner == o && f.waiting).count();
-        let waiting = if waiting > 0 { format!(" ({waiting} waiting at enemy lines)") } else { String::new() };
         let captains: Vec<String> = d
             .captains
             .iter()
@@ -2814,7 +2708,7 @@ pub fn status(d: &Dominion, selected: &[Entity], planet: Option<usize>) -> Strin
             .collect();
         s.push_str(&format!("\n{name} captains: {}", if captains.is_empty() { "none".into() } else { captains.join(", ") }));
         s.push_str(&format!(
-            "\n{name}: planets hold {} · make {}/s · {transit} supply ships, {reinforcing} reinforcements under way{waiting}{gone}",
+            "\n{name}: planets hold {} · make {}/s · {transit} supply ships, {reinforcing} reinforcements under way{gone}",
             stock_text(&d.stock_of(o)),
             rate_text(&d.planet_income(o)),
         ));

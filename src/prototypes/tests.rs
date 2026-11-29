@@ -321,21 +321,17 @@ fn both_sides_present_stops_the_capture() {
 }
 
 #[test]
-fn planets_and_fleets_share_one_voronoi_map() {
-    let d = world();
-    let inf = Influence::new(&d);
-    for y in (0..400).step_by(17) {
-        for x in (0..720).step_by(23) {
-            let site = inf.at(Vec2::new(x as f32, y as f32)).expect("every point is in a cell");
-            match site {
-                Site::Planet(i) => assert!(i < d.planets.len()),
-                Site::Fleet(i) => assert!(d.fleets[i].armed()),
-            }
-        }
-    }
-    // At a fleet's centre (away from planets), the fleet's own cell.
-    let f = d.fleets.iter().position(|f| f.home.is_none()).unwrap();
-    assert_eq!(inf.at(d.fleets[f].pos), Some(Site::Fleet(f)));
+fn the_voronoi_cells_are_fixed_whatever_the_planets_and_ships_do() {
+    let mut d = world();
+    let probes: Vec<Vec2> = (0..400).step_by(23).flat_map(|y| (0..720).step_by(31).map(move |x| Vec2::new(x as f32, y as f32))).collect();
+    let before: Vec<Option<usize>> = probes.iter().map(|p| Cells::new(&d).at(*p)).collect();
+    assert!(before.iter().all(|c| c.is_some_and(|i| i < d.sites.len())));
+    // A big fleet and a planet change hands: no cell moves.
+    let home = d.planets.iter().position(|p| p.owner == BLUE).unwrap();
+    d.add_fleet(RED, d.planets[home].pos + Vec2::new(40.0, 0.0), WEST, 60, None);
+    d.planets[home].value = 1;
+    let after: Vec<Option<usize>> = probes.iter().map(|p| Cells::new(&d).at(*p)).collect();
+    assert_eq!(before, after);
 }
 
 #[test]
@@ -622,7 +618,7 @@ fn a_fleet_in_need_gets_one_convoy_per_kind_that_joins_and_is_used_up() {
 }
 
 #[test]
-fn a_convoy_waits_at_enemy_lines() {
+fn a_convoy_goes_through_enemy_cells() {
     let (mut d, home) = economy();
     d.tuning.food_per_phase = 0.0;
     let far = d.highways.neighbors[home][0];
@@ -632,13 +628,7 @@ fn a_convoy_waits_at_enemy_lines() {
     let mid = a + (b - a) * 0.5;
     let red = d.add_fleet(RED, mid + (b - a).perp().normalize() * 40.0, 0.0, 60, None);
     let convoy = d.add_convoy(BLUE, a, [10.0, 0.0, 0.0], Some(target));
-    d.step(8.0);
-    let c = d.fleet(convoy).expect("still under way");
-    assert!(c.waiting, "it should wait at the border");
-    let inf = Influence::new(&d);
-    assert!(!matches!(inf.at(c.pos), Some(Site::Fleet(i)) if d.fleets[i].owner == RED));
-    // The Red fleet leaves: the convoy goes on and joins.
-    d.clear_fleet(red);
+    // Cells don't stop supply: it passes the Red fleet and joins.
     for _ in 0..60 {
         d.step(0.5);
         if d.fleet(convoy).is_none() {
@@ -647,6 +637,7 @@ fn a_convoy_waits_at_enemy_lines() {
     }
     assert!(d.fleet(convoy).is_none(), "the convoy never arrived");
     assert_eq!(d.fleet(target).unwrap().supply, 1);
+    assert!(d.fleet(red).is_some());
 }
 
 #[test]
@@ -760,7 +751,6 @@ fn a_flagship_counts_as_several_ships() {
     let f = d.fleet(id).unwrap().clone();
     assert_eq!(f.ships, 5);
     assert_eq!(f.strength(&d.tuning), 4.0 + d.tuning.flagship_ships);
-    assert!((f.weight(&d.tuning) - (4.0 + d.tuning.flagship_ships) * d.tuning.weight_per_ship).abs() < 1e-5);
     assert_eq!(d.police_ships(home), 4 + d.tuning.flagship_ships as u32);
     // Its stores share and its hull are the flagship's weight.
     let flag = d.captain(f.captain.unwrap()).unwrap().flagship.unwrap();
@@ -896,7 +886,7 @@ fn blue_mother(d: &Dominion) -> super::mothership::Mothership {
 }
 
 #[test]
-fn motherships_start_one_a_side_at_home_and_are_no_voronoi_site() {
+fn motherships_start_one_a_side_at_home() {
     let d = carrier_world();
     assert_eq!(d.motherships.len(), 2);
     assert!(d.captains.is_empty());
@@ -907,9 +897,6 @@ fn motherships_start_one_a_side_at_home_and_are_no_voronoi_site() {
         assert_eq!((f.ships, f.armed()), (0, false));
         assert!(m.carried > 0 && m.morale == 1.0);
         assert_eq!(m.people.population(), d.tuning.start_population as usize);
-        let inf = Influence::new(&d);
-        let i = d.fleet_index(m.fleet).unwrap();
-        assert_ne!(inf.at(f.pos + Vec2::new(30.0, 0.0)), Some(Site::Fleet(i)));
     }
 }
 

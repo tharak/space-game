@@ -162,8 +162,6 @@ pub enum SliderParam {
     Planets,
     Fleets,
     FleetShips,
-    WeightPerShip,
-    PlanetWeight,
     Production,
     FleetSpeed,
     CombatSpeed,
@@ -198,8 +196,6 @@ impl SliderParam {
             SliderParam::Planets => (1.0, cfg.sites as f32, 1.0),
             SliderParam::Fleets => (1.0, MAX_FLEETS_PER_SIDE as f32, 1.0),
             SliderParam::FleetShips => (MIN_SHIPS as f32, MAX_SHIPS as f32, 1.0),
-            SliderParam::WeightPerShip => (0.01, 1.0, 0.01),
-            SliderParam::PlanetWeight => (0.05, 3.0, 0.05),
             SliderParam::Production => (0.5, 30.0, 0.5),
             SliderParam::FleetSpeed => (5.0, 150.0, 1.0),
             SliderParam::CombatSpeed => (0.25, 20.0, 0.25),
@@ -234,8 +230,6 @@ impl SliderParam {
             SliderParam::FleetShips => {
                 proto.d.whole_fleets(&proto.selected).first().and_then(|id| proto.d.fleet(*id)).map_or(MIN_SHIPS as f32, |f| f.ships as f32)
             }
-            SliderParam::WeightPerShip => proto.d.tuning.weight_per_ship,
-            SliderParam::PlanetWeight => proto.d.tuning.planet_weight,
             SliderParam::Production => proto.d.tuning.secs_per_ship,
             SliderParam::FleetSpeed => proto.d.tuning.speed,
             SliderParam::CombatSpeed => proto.d.tuning.combat_speed,
@@ -269,8 +263,6 @@ impl SliderParam {
             SliderParam::Planets => format!("{v:.0}"),
             SliderParam::Fleets => format!("{v:.0} a side"),
             SliderParam::FleetShips => format!("{v:.0} ships"),
-            SliderParam::WeightPerShip => format!("{v:.2} a ship"),
-            SliderParam::PlanetWeight => format!("{v:.2} × size (Voronoi weight)"),
             SliderParam::Production => format!("{v:.1} s a ship (÷ planet value)"),
             SliderParam::FleetSpeed => format!("{v:.0} px/s (at 720 wide)"),
             SliderParam::CombatSpeed => format!("{v:.2}× the battle's rate of fire"),
@@ -355,7 +347,7 @@ fn proto_buttons(r: &mut ChildSpawnerCommands, i: usize) {
     for m in [1, 2, 4] {
         button_for(r, &format!("{m}×"), LabAction::ProtoSpeed(i, m), BtnKind::Choice);
     }
-    toggle(r, "Planet cells", LabAction::ProtoRegions(i));
+    toggle(r, "Cells", LabAction::ProtoRegions(i));
     toggle(r, "Patch edges", LabAction::ProtoBorders(i));
     button_for(r, "Reset", LabAction::ProtoReset(i), BtnKind::Normal);
     button_for(r, "Zoom −", LabAction::ProtoZoom(i, -1), BtnKind::Normal);
@@ -436,8 +428,6 @@ fn set_slider(param: SliderParam, v: f32, cfg: &mut VoronoiConfig, labs: &mut La
                 proto.d.set_ships(id, v.round() as u32);
             }
         }
-        SliderParam::WeightPerShip => proto.d.tuning.weight_per_ship = v,
-        SliderParam::PlanetWeight => proto.d.tuning.planet_weight = v,
         SliderParam::Production => proto.d.tuning.secs_per_ship = v,
         SliderParam::FleetSpeed => proto.d.tuning.speed = v,
         SliderParam::CombatSpeed => proto.d.tuning.combat_speed = v,
