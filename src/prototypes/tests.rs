@@ -1091,3 +1091,18 @@ fn an_independent_garrison_belongs_to_its_own_planet_only() {
     assert!(d.belongs_to_planet(&f, a));
     assert!(!d.belongs_to_planet(&f, b), "another independent planet's garrison is not its cops");
 }
+
+#[test]
+fn each_layer_draws_on_its_own() {
+    let d = world();
+    let view = View::fit(&d.cfg, VIEW_W, VIEW_H);
+    let bg = render_background(&d, &view, 1);
+    let off = DrawOptions { borders: false, highways: false, planets: false, fleets: false, ..Default::default() };
+    let none = render(&d, &bg, &view, &off);
+    assert!(none.px == bg.px, "no layers: just the background");
+    let planets = render(&d, &bg, &view, &DrawOptions { planets: true, ..off.clone() });
+    let fleets = render(&d, &bg, &view, &DrawOptions { fleets: true, ..off.clone() });
+    let map = render(&d, &bg, &view, &DrawOptions { borders: true, highways: true, ..off.clone() });
+    assert!(planets.px != bg.px && fleets.px != bg.px && map.px != bg.px);
+    assert!(planets.px != fleets.px);
+}

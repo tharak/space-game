@@ -2015,7 +2015,14 @@ impl Cells {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct DrawOptions {
+    /// The cells' borders.
     pub borders: bool,
+    /// The highways (the map's routes).
+    pub highways: bool,
+    /// Planets, with their people, rings and garrisons.
+    pub planets: bool,
+    /// Fleets and their ships, supply trains and shots.
+    pub fleets: bool,
     /// Selected ships.
     pub selected: Vec<Entity>,
     /// A selection box being dragged, two corners in picture pixels.
@@ -2028,7 +2035,7 @@ pub struct DrawOptions {
 
 impl Default for DrawOptions {
     fn default() -> Self {
-        Self { borders: true, selected: Vec::new(), marquee: None, step: 3, planet: None }
+        Self { borders: true, highways: true, planets: true, fleets: true, selected: Vec::new(), marquee: None, step: 3, planet: None }
     }
 }
 
@@ -2471,13 +2478,13 @@ pub fn render(d: &Dominion, background: &Canvas, view: &View, opts: &DrawOptions
         }
     }
     // Highways.
-    for &(a, b) in &d.highways.edges {
+    for &(a, b) in d.highways.edges.iter().filter(|_| opts.highways) {
         c.line(view.to_screen(d.highways.nodes[a]), view.to_screen(d.highways.nodes[b]), 1.5, INK, 0.6);
         c.line(view.to_screen(d.highways.nodes[a]), view.to_screen(d.highways.nodes[b]), 1.0, HIGHWAY, 0.7);
     }
     // Planets: their people inside, the capture ring and unrest arc
     // around, an icon per point of size above.
-    for (i, p) in d.planets.iter().enumerate() {
+    for (i, p) in d.planets.iter().enumerate().filter(|_| opts.planets) {
         let at = view.to_screen(p.pos);
         let r = planet_radius(d, p, z);
         if let Some((by, t)) = p.hold {
@@ -2525,7 +2532,7 @@ pub fn render(d: &Dominion, background: &Canvas, view: &View, opts: &DrawOptions
         };
         draw_text(&mut c, at + Vec2::new(0.0, r + 9.0), &text, col);
     }
-    if let Some(p) = opts.planet.and_then(|i| d.planets.get(i)) {
+    if let Some(p) = opts.planet.filter(|_| opts.planets).and_then(|i| d.planets.get(i)) {
         let at = view.to_screen(p.pos);
         let r = planet_radius(d, p, z) + 9.0;
         c.circle(at, r, GOLD, 1.0);
@@ -2551,7 +2558,7 @@ pub fn render(d: &Dominion, background: &Canvas, view: &View, opts: &DrawOptions
         c.line(view.to_screen(*from), view.to_screen(*to), if *hit { 1.5 } else { 1.0 }, col, a);
     }
     let dart_scale = (0.32 * d.scale() * z).max(0.35);
-    for (i, f) in d.fleets.iter().enumerate() {
+    for (i, f) in d.fleets.iter().enumerate().filter(|_| opts.fleets) {
         let ships: Vec<(Vec2, f32)> = f.ship_px.iter().map(|(p, h)| (view.to_screen(*p), *h)).collect();
         let centre = view.to_screen(f.pos);
         if whole.contains(&f.id) {
