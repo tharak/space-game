@@ -56,6 +56,8 @@ pub struct Mothership {
     pub calm_for: f32,
     /// People who left in escape pods, in all.
     pub escaped: u32,
+    /// People who starved, in all.
+    pub starved: u32,
     pub alive: bool,
     /// Since the last maintenance phase: ships lost, enemy ships destroyed
     /// near its wing, planets its wing took.
@@ -115,6 +117,7 @@ impl Dominion {
             wing_expected: 0,
             calm_for: RECALL_SECS,
             escaped: 0,
+            starved: 0,
             alive: true,
             lost: 0,
             kills: 0,
@@ -405,7 +408,9 @@ impl Dominion {
             let starving = m.stores[FOOD] < need;
             m.stores[FOOD] = (m.stores[FOOD] - need).max(0.0);
             if starving {
-                m.people.remove_people(((pop as f32 * 0.03).ceil() as usize).min(pop));
+                let dead = ((pop as f32 * 0.03).ceil() as usize).min(pop);
+                m.people.remove_people(dead);
+                m.starved += dead as u32;
             } else if m.stores[FOOD] > t.mothership_cap[FOOD] * 0.5 && pop < t.max_population as usize {
                 let grow = ((pop as f32 * 0.02).ceil() as usize).min(t.max_population as usize - pop);
                 m.people.add_people(grow);

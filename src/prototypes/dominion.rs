@@ -2803,12 +2803,13 @@ pub fn status(d: &Dominion, selected: &[Entity], planet: Option<usize>) -> Strin
             Owner::Independent(_) => "Independent",
         };
         s.push_str(&format!(
-            "\n{side} mothership: {} people ({:.0}% working, {:.0}% rebels, {:.0}% in the brig, {} escaped in pods) · morale {:.0}% · hardship {:.0}% · unrest {:.0}% · {} ships aboard · stores {} · {}",
+            "\n{side} mothership: {} people ({:.0}% working, {:.0}% rebels, {:.0}% in the brig, {} escaped in pods, {} starved) · morale {:.0}% · hardship {:.0}% · unrest {:.0}% · {} ships aboard · stores {} · {}",
             m.people.population(),
             m.working() * 100.0,
             m.people.active_share() * 100.0,
             m.people.jailed_share() * 100.0,
             m.escaped,
+            m.starved,
             m.morale * 100.0,
             m.hardship * 100.0,
             m.unrest * 100.0,

@@ -993,6 +993,7 @@ fn starving_costs_morale_and_people_but_a_fed_mothership_stays_calm() {
     assert!(s.hardship >= 0.5, "hardship {}", s.hardship);
     assert!(s.morale < f.morale, "{} vs {}", s.morale, f.morale);
     assert!(s.people.population() < f.people.population());
+    assert!(s.starved > 0 && f.starved == 0, "{} starved", s.starved);
 }
 
 #[test]
