@@ -15,13 +15,17 @@ pub const COLS: i32 = 27;
 pub const ROWS: i32 = 27;
 pub const BOARD_CENTER: Hex = Hex::new(13, 13);
 pub const BOARD_RADIUS: i32 = 13;
+/// The board is cut to rows `ROW_MIN..=ROW_MAX`: the first and last 7 rows
+/// of the hexagon are left off (the centre row stays `BOARD_CENTER.r`).
+pub const ROW_MIN: i32 = 7;
+pub const ROW_MAX: i32 = 19;
 
 pub fn in_bounds(h: Hex) -> bool {
-    hex::dist(BOARD_CENTER, h) <= BOARD_RADIUS
+    (ROW_MIN..=ROW_MAX).contains(&h.r) && hex::dist(BOARD_CENTER, h) <= BOARD_RADIUS
 }
 
 pub fn board_hexes() -> impl Iterator<Item = Hex> {
-    (0..ROWS).flat_map(|r| (0..COLS).map(move |c| Hex::new(c, r))).filter(|h| in_bounds(*h))
+    (ROW_MIN..=ROW_MAX).flat_map(|r| (0..COLS).map(move |c| Hex::new(c, r))).filter(|h| in_bounds(*h))
 }
 
 /// Anchor columns formation offsets deploy around (Blue, Red) and the row

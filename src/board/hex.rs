@@ -173,7 +173,7 @@ pub const OY: f32 = 26.0;
 pub fn hex_center_px(h: Hex) -> (f32, f32) {
     (
         OX + (h.c as f32 + 0.5 * (h.r & 1) as f32) * HW,
-        OY + h.r as f32 * HS * 1.5,
+        OY + (h.r - crate::board::config::ROW_MIN) as f32 * HS * 1.5,
     )
 }
 

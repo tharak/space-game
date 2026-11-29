@@ -27,7 +27,7 @@ use crate::voronoi::raster::{Canvas, Rgb};
 /// Board pixels to picture pixels.
 const K: f32 = 1.3;
 const IMG_W: u32 = ((2.0 * OX + (COLS as f32 + 0.5) * HW) * K) as u32;
-const IMG_H: u32 = ((2.0 * OY + (ROWS as f32 - 1.0) * 1.5 * HS) * K) as u32;
+const IMG_H: u32 = ((2.0 * OY + (ROW_MAX - ROW_MIN) as f32 * 1.5 * HS) * K) as u32;
 /// Seconds between AI activations against a human, and in spectate auto.
 const AI_DELAY: f32 = 0.25;
 const AUTO_DELAY: f32 = 0.22;
