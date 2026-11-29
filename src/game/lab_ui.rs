@@ -495,8 +495,9 @@ pub fn setup_labs(mut commands: Commands, mut images: ResMut<Assets<Image>>, cfg
     picture.sampler = ImageSampler::linear();
     let proto_image = images.add(picture.clone());
     let carrier_image = images.add(picture);
-    let (planets, fleets) = (20, 3);
-    let make = |mode: Mode, image: Handle<Image>| Proto {
+    let fleets = 3;
+    // prototype02 starts with just the two home planets: one mothership a side.
+    let make = |mode: Mode, image: Handle<Image>, planets: usize| Proto {
         d: Dominion::with_mode(&pcfg, planets, fleets, Tuning::default(), mode),
         mode,
         size,
@@ -518,7 +519,7 @@ pub fn setup_labs(mut commands: Commands, mut images: ResMut<Assets<Image>>, cfg
         camera_still: 0.0,
         last_camera: View::fit(&pcfg, VIEW_W, VIEW_H),
     };
-    let protos = vec![make(Mode::Captains, proto_image.clone()), make(Mode::Motherships, carrier_image.clone())];
+    let protos = vec![make(Mode::Captains, proto_image.clone(), 20), make(Mode::Motherships, carrier_image.clone(), 2)];
     commands.insert_resource(Labs {
         state: LabState::new(&cfg.0),
         protos,
@@ -546,77 +547,6 @@ pub fn setup_labs(mut commands: Commands, mut images: ResMut<Assets<Image>>, cfg
             c.spawn(panel()).with_children(|p| {
                 card_title(
                     p,
-                    "prototype01 — Fleet dominion",
-                    "Real time. Every planet builds ships into its own garrison fleet (richer planets faster); \
-                     independent planets only defend. Every planet starts with as many ships as its size. Every \
-                     ship is an entity in the battle's ECS, run by the battle's own systems: gun range and cone, \
-                     front/flank/rear hit chances, reload, hull, closing ranks and morale, so formation and facing \
-                     matter and a beaten fleet turns shaken (gold), routs (grey) and flees off the map. Keys 1–6 set the selected fleets' \
-                     formation. A planet changes hands once its garrison is gone and an enemy fleet holds it for 3 s \
-                     (ring). Planets and fleets are the cells of one Voronoi diagram (a fleet's cell grows with its \
-                     ships). Fleets travel only along the highways, the Delaunay edges between planets. \
-                     Supply: each point of a planet's size makes ammo (red), food (green) or parts (grey) into its stock. \
-                     Fleets at a friendly planet draw from it; elsewhere supply ships (round) carry it to the nearest \
-                     fleet in need, trail it and empty as it uses them, and can be shot. No ammo: no shooting. No food: \
-                     ships desert. No parts: damaged ships may break up. Shortages shake morale. \
-                     Each owned planet's people (drawn inside it) run Epstein's rebellion model: legitimacy is \
-                     1 − tax − occupation (fresh conquests are resented), ships nearby are the cops, fighting adds \
-                     hardship. Rebels strike (red arc) and, past the revolt share, the planet goes independent. \
-                     Captains: each flagship (big white ship, letter above) has a captain with a skill who commands a \
-                     number of escorts (more slows and shakes the fleet); new ships go to the nearest captain with room. \
-                     A flagship counts as 3 ships. Lose it and the captain may die, or comes back later at home. \
-                     Under each planet: ships there / ships needed to keep its people calm.",
-                );
-                p.spawn(row()).with_children(|r| {
-                    proto_buttons(r, 0);
-                });
-                p.spawn((LabText::Proto(0), text("", 13.0, GREEN)));
-                p.spawn((
-                    PrototypeImage(0),
-                    ImageNode::new(proto_image),
-                    RelativeCursorPosition::default(),
-                    Node {
-                        width: Val::Percent(100.0),
-                        aspect_ratio: Some(VIEW_W as f32 / VIEW_H as f32),
-                        flex_shrink: 0.0,
-                        ..default()
-                    },
-                ));
-                let sizes: Vec<(String, LabAction)> =
-                    PROTO_SIZES.iter().map(|(w, h)| (format!("{w}×{h}"), LabAction::ProtoSize(*w, *h))).collect();
-                choice_row(p, "Map size", &sizes);
-                slider(p, "Sites", SliderParam::Sites);
-                slider(p, "Planets", SliderParam::Planets);
-                slider(p, "Fleets", SliderParam::Fleets);
-                slider(p, "Production", SliderParam::Production);
-                slider(p, "Fleet speed", SliderParam::FleetSpeed);
-                slider(p, "Combat speed", SliderParam::CombatSpeed);
-                slider(p, "Income", SliderParam::Income);
-                slider(p, "Cops per ship", SliderParam::CopsPerShip);
-                slider(p, "War hardship", SliderParam::WarHardship);
-                slider(p, "Revolt", SliderParam::RevoltShare);
-                slider(p, "Ship cost", SliderParam::ShipCost);
-                slider(p, "Food use", SliderParam::FoodUse);
-                slider(p, "Supply load", SliderParam::SupplyLoad);
-                slider(p, "Part repair", SliderParam::PartRepair);
-                slider(p, "Flagship counts as", SliderParam::FlagshipShips);
-                slider(p, "Command", SliderParam::Command);
-                slider(p, "Captain death", SliderParam::CaptainDeath);
-                slider(p, "Selected ships", SliderParam::FleetShips);
-                slider(p, "Weight per ship", SliderParam::WeightPerShip);
-                slider(p, "Planet weight", SliderParam::PlanetWeight);
-                p.spawn(text(
-                    "Left-drag a box around ships (or click a fleet) to select · Shift adds · right-click the map to send them along the highways to the nearest point on one: \
-                     ships from several fleets merge into one fleet, part of a fleet splits off · \
-                     1 Line · 2 Wedge · 3 Crescent · 4 Echelon L · 5 Echelon R · 6 Column · wheel over the map: zoom · middle-drag: pan · \
-                     click a planet to see its people, [ and ] lower or raise its tax.",
-                    12.5,
-                    DIM,
-                ));
-            });
-            c.spawn(panel()).with_children(|p| {
-                card_title(
-                    p,
                     "prototype02 — Motherships",
                     "One mothership a side, a carrier: its ships ride inside and launch only when a hostile fleet or \
                      planet comes within reach, then dock again when it's calm. It is no Voronoi site. Its people run \
@@ -626,7 +556,7 @@ pub fn setup_labs(mut commands: Commands, mut images: ResMut<Assets<Image>>, cfg
                      rebelling, not in the brig) crew it: speed, launching, repairs and building ships aboard (out \
                      of parts) all follow them. Ships aboard keep order (cops). Fed, the people grow; starving or \
                      hit, they die. Past the revolt share the rebels leave in escape pods. Click it for its view; select ships near it \
-                     with it and right-click to take them aboard.",
+                     with it and right-click to take them aboard. The map has just the two home planets, one mothership each.",
                 );
                 p.spawn(row()).with_children(|r| proto_buttons(r, 1));
                 p.spawn((LabText::Proto(1), text("", 13.0, GREEN)));
@@ -1229,7 +1159,7 @@ pub fn handle_lab_buttons(
         if !on_start(&phase) {
             return;
         }
-        for proto in &mut labs.protos {
+        for proto in labs.protos.iter_mut().skip(1) {
             if !proto.paused {
                 let dt = time.delta_secs().min(0.1) * proto.speed as f32;
                 proto.d.step(dt);
@@ -1278,7 +1208,7 @@ pub fn handle_lab_buttons(
         let labs = &mut *labs;
         // prototype01, on the start page only, at most ~25 frames a second.
         if on_start(&phase) {
-          for proto in &mut labs.protos {
+          for proto in labs.protos.iter_mut().skip(1) {
             proto.since_render += time.delta_secs();
             if proto.camera != proto.last_camera {
                 proto.last_camera = proto.camera;
