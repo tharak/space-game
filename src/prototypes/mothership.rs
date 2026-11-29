@@ -20,6 +20,29 @@ use crate::voronoi::Vec2;
 
 /// Seconds escape pods stay on the map.
 pub const POD_SECS: f32 = 3.0;
+/// Downward pull on hull pieces knocked off in battle, px/s² at 720 wide.
+pub const WRECK_FALL: f32 = 40.0;
+/// Event lines a mothership keeps for its log.
+pub const LOG_LINES: usize = 5;
+
+/// What a piece drifting off a mothership is: people who left in escape
+/// pods (light), people who starved (dark), or hull knocked off in battle
+/// (grey, falling).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PodKind {
+    Escape,
+    Hunger,
+    Wreck,
+}
+
+/// A piece on the map: where, velocity (px/s), age (s), kind.
+#[derive(Clone, Copy, Debug)]
+pub struct Pod {
+    pub pos: Vec2,
+    pub vel: Vec2,
+    pub age: f32,
+    pub kind: PodKind,
+}
 /// Seconds between carrier decisions (launch, target, recall).
 pub const CARRIER_SECS: f32 = 0.5;
 /// Seconds without a threat before the wing comes home.
@@ -58,6 +81,8 @@ pub struct Mothership {
     pub escaped: u32,
     /// People who starved, in all.
     pub starved: u32,
+    /// The latest events, newest first (for the mothership's log).
+    pub log: Vec<String>,
     pub alive: bool,
     /// Since the last maintenance phase: ships lost, enemy ships destroyed
     /// near its wing, planets its wing took.
@@ -118,6 +143,7 @@ impl Dominion {
             calm_for: RECALL_SECS,
             escaped: 0,
             starved: 0,
+            log: Vec::new(),
             alive: true,
             lost: 0,
             kills: 0,
@@ -362,14 +388,28 @@ impl Dominion {
         let n = m.people.remove_active();
         m.escaped += n as u32;
         m.unrest = 0.0;
+        if n > 0 {
+            self.log(mi, format!("{n} escaped in pods"));
+        }
+        self.spawn_pods(mi, (n / 10).clamp(1, 30), PodKind::Escape);
+    }
+
+    /// Puts `n` pieces of `kind` off mothership `mi`'s hull, in random directions.
+    fn spawn_pods(&mut self, mi: usize, n: usize, kind: PodKind) {
         let Some(at) = self.fleet(self.motherships[mi].fleet).map(|f| f.pos) else { return };
-        let pods = (n / 10).clamp(1, 30);
         let speed = 12.0 * self.scale();
-        for k in 0..pods {
+        for k in 0..n {
             let a = self.rng.next_float() * std::f32::consts::TAU + k as f32;
             let v = Vec2::from_angle(a) * speed * (0.6 + self.rng.next_float() * 0.8);
-            self.pods.push((at, v, 0.0));
+            self.pods.push(Pod { pos: at, vel: v, age: 0.0, kind });
         }
+    }
+
+    /// Adds a line to mothership `mi`'s log, dropping the oldest.
+    fn log(&mut self, mi: usize, line: String) {
+        let log = &mut self.motherships[mi].log;
+        log.insert(0, line);
+        log.truncate(LOG_LINES);
     }
 
     /// The maintenance phase for motherships: stores from a friendly planet
@@ -407,10 +447,12 @@ impl Dominion {
             let food_gap = if need > 0.0 { ((need - m.stores[FOOD]) / need).clamp(0.0, 1.0) } else { 0.0 };
             let starving = m.stores[FOOD] < need;
             m.stores[FOOD] = (m.stores[FOOD] - need).max(0.0);
+            let mut hungry = 0;
             if starving {
                 let dead = ((pop as f32 * 0.03).ceil() as usize).min(pop);
                 m.people.remove_people(dead);
                 m.starved += dead as u32;
+                hungry = dead;
             } else if m.stores[FOOD] > t.mothership_cap[FOOD] * 0.5 && pop < t.max_population as usize {
                 let grow = ((pop as f32 * 0.02).ceil() as usize).min(t.max_population as usize - pop);
                 m.people.add_people(grow);
@@ -419,9 +461,11 @@ impl Dominion {
             let (hull, max) = self.world.get::<Ship>(ship).map_or((0.0, 1.0), |s| (s.hull, s.max_hull));
             let m = &mut self.motherships[mi];
             let damage = ((m.hull_seen - hull) / max).max(0.0);
+            let mut battle = 0;
             if damage > 0.0 {
                 let pop = m.people.population();
-                m.people.remove_people((pop as f32 * damage).round() as usize);
+                battle = ((pop as f32 * damage).round() as usize).min(pop);
+                m.people.remove_people(battle);
             }
             let fix = (max - hull).max(0.0).min(m.stores[PARTS] * t.hull_per_part * working);
             m.stores[PARTS] -= if t.hull_per_part > 0.0 { fix / t.hull_per_part } else { 0.0 };
@@ -460,6 +504,15 @@ impl Dominion {
                 && let Some(mut d) = self.world.get_mut::<Division>(f.division)
             {
                 d.pace = pace.max(0.05);
+            }
+            // What the people lost, for the log and the view.
+            if hungry > 0 {
+                self.log(mi, format!("{hungry} lost to hunger"));
+                self.spawn_pods(mi, (hungry / 5).clamp(1, 8), PodKind::Hunger);
+            }
+            if battle > 0 {
+                self.log(mi, format!("{battle} lost in battle"));
+                self.spawn_pods(mi, ((damage * 20.0).ceil() as usize).clamp(1, 10), PodKind::Wreck);
             }
         }
         self.recent_kills.clear();

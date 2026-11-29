@@ -1074,3 +1074,22 @@ fn the_mothership_view_renders() {
     assert_eq!((c.w, c.h), (VIEW_W, VIEW_H));
     assert!(status(&d, &[m.ship], None).contains("mothership"));
 }
+
+#[test]
+fn hunger_and_battle_losses_are_logged_and_shown_as_pieces() {
+    use super::mothership::PodKind;
+    let mut d = carrier_world();
+    let i = d.motherships.iter().position(|m| m.owner == BLUE).unwrap();
+    starve(&mut d, i);
+    d.step(MAINTENANCE_SECS + 0.1);
+    assert!(d.pods.iter().any(|p| p.kind == PodKind::Hunger), "dark pods for the hungry");
+    assert!(d.motherships[i].log.iter().any(|l| l.ends_with("lost to hunger")), "{:?}", d.motherships[i].log);
+    // The hull takes a hit in a fight: pieces fall, and the log says so.
+    let ship = d.motherships[i].ship;
+    if let Some(mut s) = d.world.get_mut::<Ship>(ship) {
+        s.hull = 50.0;
+    }
+    d.step(MAINTENANCE_SECS + 0.1);
+    assert!(d.pods.iter().any(|p| p.kind == PodKind::Wreck), "hull pieces on the map");
+    assert!(d.motherships[i].log[0].ends_with("lost in battle"), "{:?}", d.motherships[i].log);
+}

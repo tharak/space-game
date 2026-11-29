@@ -39,7 +39,7 @@ use bevy::prelude::{Entity, Rect, World};
 use super::rebellion::{Rebellion, RebellionParams};
 use crate::sim::battle::{Battle, DT, SimEvent, Tuning as BattleTuning};
 use super::captains::{Captain, Skill, draw_name, draw_skills};
-use super::mothership::Mothership;
+use super::mothership::{Mothership, Pod, PodKind};
 use super::highways::Highways;
 use crate::sim::components::{Division, Flagship, Heading, InDivision, Morale, MothershipHull, Order, Pos, Ship, Stores, Supply, Weapon};
 pub use crate::sim::formation::Formation;
@@ -454,8 +454,9 @@ pub struct Dominion {
     pub(crate) mother_people_timer: f32,
     /// Ships destroyed since the last maintenance phase: where, and side.
     pub(crate) recent_kills: Vec<(Vec2, usize)>,
-    /// Escape pods leaving motherships: where, velocity (px/s), age (s).
-    pub pods: Vec<(Vec2, Vec2, f32)>,
+    /// Pieces leaving motherships: escape pods, people lost to hunger, hull
+    /// lost in battle.
+    pub pods: Vec<Pod>,
     /// Each planet's people (rebellion model), stepped while Blue or Red own it.
     pub people: Vec<Rebellion>,
     pub rebellion: RebellionParams,
@@ -1308,11 +1309,15 @@ impl Dominion {
             b.1 += DT;
         }
         self.shots.retain(|s| s.4 < SHOT_SECS);
+        let fall = super::mothership::WRECK_FALL * self.scale() * DT;
         for p in &mut self.pods {
-            p.0 += p.1 * DT;
-            p.2 += DT;
+            p.pos += p.vel * DT;
+            p.age += DT;
+            if p.kind == PodKind::Wreck {
+                p.vel.y += fall;
+            }
         }
-        self.pods.retain(|p| p.2 < super::mothership::POD_SECS);
+        self.pods.retain(|p| p.age < super::mothership::POD_SECS);
         self.booms.retain(|b| b.1 < BOOM_SECS);
         let events: Vec<SimEvent> = self.world.resource_mut::<Messages<SimEvent>>().drain().collect();
         for ev in events {
@@ -2207,7 +2212,7 @@ fn draw_bar(c: &mut Canvas, x: i32, y: i32, w: i32, frac: f32, col: Rgb) {
 fn draw_mothership_panel(c: &mut Canvas, d: &Dominion, m: &super::mothership::Mothership, x0: i32) {
     use super::rebellion::{Cell, SIDE};
     let t = &d.tuning;
-    let (y0, w, h) = (8i32, 330i32, 262i32);
+    let (y0, w, h) = (8i32, 330i32, 352i32);
     for y in y0..y0 + h {
         for x in x0..x0 + w {
             let base = c.get(x.max(0) as u32, y.max(0) as u32);
@@ -2247,6 +2252,11 @@ fn draw_mothership_panel(c: &mut Canvas, d: &Dominion, m: &super::mothership::Mo
     }
     text(c, 12, &format!("BUILD {:.0}%", (m.build * 100.0).min(100.0)), WHITE);
     draw_bar(c, x0 + 110, y0 + 227, 120, m.build, GOLD);
+    // The log: what has happened to its people and hull, newest first.
+    text(c, 13, "LOG", col);
+    for (k, line) in m.log.iter().enumerate() {
+        text(c, 14 + k as i32, line, WHITE);
+    }
     // The people: a pie, and each of them (2 px a patch).
     let at = Vec2::new((x0 + w - 44) as f32, (y0 + 52) as f32);
     c.disc(at, 31.0, INK, 1.0);
@@ -2682,11 +2692,23 @@ pub fn render(d: &Dominion, background: &Canvas, view: &View, opts: &DrawOptions
         }
     }
     // Escape pods drifting away from a mothership.
-    for (p, _, age) in &d.pods {
-        let a = (1.0 - age / super::mothership::POD_SECS).clamp(0.0, 1.0);
-        let at = view.to_screen(*p);
-        c.disc(at, 2.2, INK, a);
-        c.disc(at, 1.4, [255, 240, 200], a);
+    for p in &d.pods {
+        let a = (1.0 - p.age / super::mothership::POD_SECS).clamp(0.0, 1.0);
+        let at = view.to_screen(p.pos);
+        match p.kind {
+            PodKind::Escape => {
+                c.disc(at, 2.2, INK, a);
+                c.disc(at, 1.4, [255, 240, 200], a);
+            }
+            PodKind::Hunger => {
+                c.disc(at, 2.4, INK, a);
+                c.disc(at, 1.6, [70, 30, 50], a);
+            }
+            PodKind::Wreck => {
+                c.disc(at, 2.4, INK, a);
+                c.disc(at, 1.7, [150, 150, 160], a);
+            }
+        }
     }
     for (p, age) in &d.booms {
         let k = age / BOOM_SECS;
