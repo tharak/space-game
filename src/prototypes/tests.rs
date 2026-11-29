@@ -37,7 +37,7 @@ fn captained(d: &mut Dominion, owner: Owner, pos: Vec2, facing: f32, n: u32) -> 
 }
 
 fn captained_with(d: &mut Dominion, owner: Owner, pos: Vec2, facing: f32, n: u32, skill: Skill) -> u32 {
-    if matches!(owner, Owner::Independent(_)) {
+    if matches!(owner, Owner::Independent) {
         return d.add_fleet(owner, pos, facing, n, None);
     }
     let id = d.add_fleet(owner, pos, facing, n.max(2) - 1, None);
@@ -182,11 +182,11 @@ fn a_new_ship_joins_the_fleet_resting_at_its_planet() {
 fn independents_never_take_orders_and_cap_their_garrison() {
     let mut d = world();
     d.tuning.secs_per_ship = 2.0;
-    let g = d.fleets.iter().find(|f| matches!(f.owner, Owner::Independent(_))).unwrap().clone();
+    let g = d.fleets.iter().find(|f| matches!(f.owner, Owner::Independent)).unwrap().clone();
     assert!(!d.controllable_id(g.id));
     assert!(!d.order_move(g.id, Vec2::ZERO));
     d.step(60.0);
-    assert!(d.fleets.iter().filter(|f| matches!(f.owner, Owner::Independent(_))).all(|f| {
+    assert!(d.fleets.iter().filter(|f| matches!(f.owner, Owner::Independent)).all(|f| {
         let size = d.planets[f.home.unwrap()].value;
         f.ships <= INDEPENDENT_CAP_PER_SIZE * size
     }));
@@ -293,7 +293,7 @@ fn formations_are_set_on_controllable_fleets() {
 #[test]
 fn a_planet_falls_only_after_its_garrison_is_gone_and_it_is_held() {
     let mut d = world();
-    let (i, p) = d.planets.iter().enumerate().find(|(_, p)| matches!(p.owner, Owner::Independent(_))).map(|(i, p)| (i, *p)).unwrap();
+    let (i, p) = d.planets.iter().enumerate().find(|(_, p)| matches!(p.owner, Owner::Independent)).map(|(i, p)| (i, *p)).unwrap();
     d.planets[i].value = 1;
     // A big Blue fleet next to it, facing it: the garrison fights first.
     d.add_fleet(BLUE, p.pos + Vec2::new(-22.0, 0.0), 0.0, 150, None);
@@ -308,7 +308,7 @@ fn a_planet_falls_only_after_its_garrison_is_gone_and_it_is_held() {
 fn both_sides_present_stops_the_capture() {
     let mut d = world();
     d.clear_fleets();
-    let p = d.planets.iter().position(|p| matches!(p.owner, Owner::Independent(_))).unwrap();
+    let p = d.planets.iter().position(|p| matches!(p.owner, Owner::Independent)).unwrap();
     for q in &mut d.planets {
         q.value = 0;
     }
@@ -316,7 +316,7 @@ fn both_sides_present_stops_the_capture() {
     d.add_fleet(BLUE, at + Vec2::new(-10.0, 0.0), 0.0, 10, None);
     d.add_fleet(RED, at + Vec2::new(10.0, 0.0), WEST, 10, None);
     d.step(HOLD_SECS * 0.9);
-    assert!(matches!(d.planets[p].owner, Owner::Independent(_)));
+    assert!(matches!(d.planets[p].owner, Owner::Independent));
     assert!(d.planets[p].hold.is_none());
 }
 
@@ -397,7 +397,7 @@ fn a_moving_fleet_never_rams_an_enemy() {
 #[test]
 fn a_fleet_sent_at_a_planet_takes_it() {
     let mut d = world();
-    let (i, p) = d.planets.iter().enumerate().find(|(_, p)| matches!(p.owner, Owner::Independent(_))).map(|(i, p)| (i, *p)).unwrap();
+    let (i, p) = d.planets.iter().enumerate().find(|(_, p)| matches!(p.owner, Owner::Independent)).map(|(i, p)| (i, *p)).unwrap();
     d.planets[i].value = 1;
     d.tuning.command = 100.0;
     let blue = captained(&mut d, BLUE, p.pos + Vec2::new(-80.0, 0.0), 0.0, 80);
@@ -469,10 +469,10 @@ fn an_unguarded_overtaxed_planet_revolts() {
     d.set_tax(home, 0.6);
     d.step(60.0);
     let p = d.planets[home];
-    assert_eq!(p.owner, Owner::Independent(home));
+    assert_eq!(p.owner, Owner::Independent);
     assert_eq!(d.revolts[0], 1);
     let rebels = d.fleets.iter().find(|f| f.home == Some(home)).expect("a rebel garrison");
-    assert_eq!(rebels.owner, Owner::Independent(home));
+    assert_eq!(rebels.owner, Owner::Independent);
     assert!(rebels.ships >= 1);
 }
 
@@ -738,7 +738,7 @@ fn a_mixed_selection_only_moves_one_owner_and_never_independents() {
     assert_eq!(d.form_fleet(&sel, Vec2::new(300.0, 200.0)), Some(a));
     assert_eq!((ships(&d, a), ships(&d, b)), (10, 10));
     assert!(d.fleet(b).unwrap().dest.is_none());
-    let ind = d.add_fleet(Owner::Independent(0), Vec2::new(400.0, 100.0), 0.0, 3, None);
+    let ind = d.add_fleet(Owner::Independent, Vec2::new(400.0, 100.0), 0.0, 3, None);
     assert_eq!(d.form_fleet(&ids(&d, ind), Vec2::ZERO), None);
 }
 
@@ -855,7 +855,7 @@ fn a_sharpshooter_spends_half_the_ammo() {
 #[test]
 fn a_conqueror_takes_planets_twice_as_fast() {
     let mut d = world();
-    let (i, p) = d.planets.iter().enumerate().find(|(_, p)| matches!(p.owner, Owner::Independent(_))).map(|(i, p)| (i, *p)).unwrap();
+    let (i, p) = d.planets.iter().enumerate().find(|(_, p)| matches!(p.owner, Owner::Independent)).map(|(i, p)| (i, *p)).unwrap();
     d.fleets.retain(|f| f.home != Some(i));
     d.clear_fleets();
     d.tuning.food_per_phase = 0.0;
@@ -1079,4 +1079,15 @@ fn hunger_and_battle_losses_are_logged_and_shown_as_pieces() {
     d.step(MAINTENANCE_SECS + 0.1);
     assert!(d.pods.iter().any(|p| p.kind == PodKind::Wreck), "hull pieces on the map");
     assert!(d.motherships[i].log[0].ends_with("lost in battle"), "{:?}", d.motherships[i].log);
+}
+
+#[test]
+fn an_independent_garrison_belongs_to_its_own_planet_only() {
+    let mut d = world();
+    let ind: Vec<usize> = (0..d.planets.len()).filter(|i| d.planets[*i].owner == Owner::Independent).collect();
+    let (a, b) = (ind[0], ind[1]);
+    let id = d.add_fleet(Owner::Independent, d.planets[a].pos, 0.0, 10, Some(a));
+    let f = d.fleet(id).unwrap().clone();
+    assert!(d.belongs_to_planet(&f, a));
+    assert!(!d.belongs_to_planet(&f, b), "another independent planet's garrison is not its cops");
 }

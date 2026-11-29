@@ -264,8 +264,9 @@ pub fn map_scale(cfg: &VoronoiConfig) -> f32 {
 pub enum Owner {
     /// Blue (0) or Red (1).
     Side(usize),
-    /// An independent faction, numbered by its planet. It only defends.
-    Independent(usize),
+    /// Independent: the planets that revolted (each keeps its own colour) and
+    /// their garrisons. It only defends.
+    Independent,
 }
 
 impl Owner {
@@ -278,7 +279,7 @@ impl Owner {
     pub fn side(self) -> usize {
         match self {
             Owner::Side(s) => s,
-            Owner::Independent(_) => INDEPENDENT_SIDE,
+            Owner::Independent => INDEPENDENT_SIDE,
         }
     }
 }
@@ -514,7 +515,7 @@ impl Dominion {
                 value,
                 produces,
                 stock: [PLANET_STOCK; 3],
-                owner: Owner::Independent(list.len()),
+                owner: Owner::Independent,
                 build: 0.0,
                 hold: None,
                 tax: DEFAULT_TAX,
@@ -635,12 +636,20 @@ impl Dominion {
     /// The owner's ships policing planet `i` (within the police radius),
     /// flagships counting as `flagship_ships`; with `governors`, ships of a
     /// Governor's fleet count double.
+    /// Whether fleet `f` belongs to planet `i`: a fleet of its owner, or, for
+    /// an independent planet, only its own garrison (independents are one
+    /// owner, but each planet keeps its own people and cops).
+    pub fn belongs_to_planet(&self, f: &Fleet, i: usize) -> bool {
+        let p = &self.planets[i];
+        f.owner == p.owner && (p.owner != Owner::Independent || f.home == Some(i))
+    }
+
     pub fn police_strength(&self, i: usize, governors: bool) -> f32 {
         let p = &self.planets[i];
         let police = self.police_radius();
         self.fleets
             .iter()
-            .filter(|f| f.owner == p.owner && f.morale != Morale::Routed && f.pos.distance(p.pos) <= police)
+            .filter(|f| self.belongs_to_planet(f, i) && f.morale != Morale::Routed && f.pos.distance(p.pos) <= police)
             .map(|f| f.strength(&self.tuning) * if governors && self.has_skill(f, Skill::Governor) { 2.0 } else { 1.0 })
             .sum()
     }
@@ -661,7 +670,7 @@ impl Dominion {
         }
         let legit = match p.owner {
             Owner::Side(_) => p.legitimacy(),
-            Owner::Independent(_) => (1.0 - p.tax - OCCUPATION_PENALTY).clamp(0.0, 1.0),
+            Owner::Independent => (1.0 - p.tax - OCCUPATION_PENALTY).clamp(0.0, 1.0),
         };
         let cops = super::rebellion::calm_cops(legit, p.war * self.tuning.war_hardship)?;
         if cops <= 0.0 {
@@ -1108,7 +1117,7 @@ impl Dominion {
     fn add_captain_named(&mut self, id: u32, skill: Skill, names: &mut ParkMiller) -> Option<u32> {
         let side = match self.fleet(id)?.owner {
             Owner::Side(s) => s,
-            Owner::Independent(_) => return None,
+            Owner::Independent => return None,
         };
         let taken: Vec<String> = self.captains.iter().map(|c| c.name.clone()).collect();
         let cid = self.captains.len() as u32 + 1;
@@ -1784,7 +1793,7 @@ impl Dominion {
         for i in 0..self.planets.len() {
             let (owner, value, pos) = (self.planets[i].owner, self.planets[i].value, self.planets[i].pos);
             let garrison = self.fleets.iter().position(|f| f.home == Some(i) && f.owner == owner);
-            let full = matches!(owner, Owner::Independent(_))
+            let full = matches!(owner, Owner::Independent)
                 && garrison.is_some_and(|g| self.fleets[g].ships >= INDEPENDENT_CAP_PER_SIZE * value);
             if full {
                 self.planets[i].build = 0.0;
@@ -1825,7 +1834,7 @@ impl Dominion {
                     (0..self.fleets.len())
                         .filter(|g| {
                             let f = &self.fleets[*g];
-                            f.owner == owner && f.armed() && f.route.is_empty() && f.morale != Morale::Routed && f.pos.distance(pos) <= r
+                            self.belongs_to_planet(f, i) && f.armed() && f.route.is_empty() && f.morale != Morale::Routed && f.pos.distance(pos) <= r
                         })
                         .max_by_key(|g| self.fleets[*g].ships)
                 });
@@ -1851,7 +1860,7 @@ impl Dominion {
         for i in 0..self.planets.len() {
             let (owner, pos) = (self.planets[i].owner, self.planets[i].pos);
             let near = |o: Owner| self.fleets.iter().any(|f| f.owner == o && f.armed() && f.morale != Morale::Routed && f.pos.distance(pos) <= r);
-            if near(owner) {
+            if self.fleets.iter().any(|f| self.belongs_to_planet(f, i) && f.armed() && f.morale != Morale::Routed && f.pos.distance(pos) <= r) {
                 self.planets[i].hold = None;
                 continue;
             }
@@ -1936,7 +1945,7 @@ impl Dominion {
         self.revolts[side] += 1;
         let (pos, value) = (self.planets[i].pos, self.planets[i].value);
         let p = &mut self.planets[i];
-        p.owner = Owner::Independent(i);
+        p.owner = Owner::Independent;
         p.build = 0.0;
         p.hold = None;
         p.tax = DEFAULT_TAX;
@@ -1951,7 +1960,7 @@ impl Dominion {
         }
         let ships = ((rebels * value as f32 * REBELS_PER_SIZE).round() as u32).max(1);
         let facing = (Vec2::new(self.cfg.w as f32, self.cfg.h as f32) * 0.5 - pos).to_angle();
-        self.spawn(Owner::Independent(i), pos, facing, ships, Some(i));
+        self.spawn(Owner::Independent, pos, facing, ships, Some(i));
         self.sync();
     }
 
@@ -1961,7 +1970,7 @@ impl Dominion {
         for p in &self.planets {
             match p.owner {
                 Owner::Side(s) => planets[s] += 1,
-                Owner::Independent(_) => free += 1,
+                Owner::Independent => free += 1,
             }
         }
         for f in &self.fleets {
@@ -2031,6 +2040,8 @@ const WHITE: Rgb = [240, 240, 240];
 const INK: Rgb = [10, 10, 14];
 /// Cell borders: a little lighter than the space they are drawn on.
 const CELL_EDGE: Rgb = [58, 66, 96];
+/// Independent ships with no planet to take a colour from.
+const INDEPENDENT_COLOR: Rgb = [150, 150, 160];
 /// Map area (world px²) per star.
 const STAR_AREA: f32 = 1200.0;
 const GOLD: Rgb = [235, 190, 80];
@@ -2127,7 +2138,7 @@ fn draw_mothership_panel(c: &mut Canvas, d: &Dominion, m: &super::mothership::Mo
     }
     let side = match m.owner {
         Owner::Side(s) => SIDE_NAMES[s].to_uppercase(),
-        Owner::Independent(_) => "REBEL".into(),
+        Owner::Independent => "REBEL".into(),
     };
     let col = owner_color(m.owner);
     let text = |c: &mut Canvas, row: i32, s: &str, col: Rgb| {
@@ -2264,8 +2275,16 @@ const ROUTED: Rgb = [93, 100, 120];
 pub fn owner_color(o: Owner) -> Rgb {
     match o {
         Owner::Side(s) => SIDE_COLORS[s],
-        // Each independent faction gets its own muted colour.
-        Owner::Independent(id) => Canvas::shade_px(cell_color(id), 0.6),
+        Owner::Independent => INDEPENDENT_COLOR,
+    }
+}
+
+/// A planet's colour: its side's, or, when independent, its own muted colour
+/// (from its index, so each independent planet looks different).
+pub fn planet_color(d: &Dominion, i: usize) -> Rgb {
+    match d.planets[i].owner {
+        Owner::Independent => Canvas::shade_px(cell_color(i), 0.6),
+        o => owner_color(o),
     }
 }
 
@@ -2381,7 +2400,7 @@ pub fn tones(d: &Dominion) -> Vec<Rgb> {
     (0..d.fleets.len())
         .map(|i| match d.fleets[i].owner {
             Owner::Side(s) => fleet_color(s, (d.fleet_number(i) - 1) % MAX_FLEETS_PER_SIDE),
-            o => owner_color(o),
+            Owner::Independent => d.fleets[i].home.map_or(owner_color(Owner::Independent), |h| planet_color(d, h)),
         })
         .collect()
 }
@@ -2487,7 +2506,7 @@ pub fn render(d: &Dominion, background: &Canvas, view: &View, opts: &DrawOptions
             c.disc(at, r, PLANET, 1.0);
         }
         if p.loyal() {
-            c.circle(at, r + 2.5, owner_color(p.owner), 1.0);
+            c.circle(at, r + 2.5, planet_color(d, i), 1.0);
         }
         draw_icons(&mut c, p, at, r);
         // Garrison: ships there / ships needed to keep its people calm.
@@ -2496,7 +2515,7 @@ pub fn render(d: &Dominion, background: &Canvas, view: &View, opts: &DrawOptions
         // home planets show the ships there only.
         let there = d.police_ships(i);
         let (text, col) = if p.loyal() {
-            (there.to_string(), owner_color(p.owner))
+            (there.to_string(), planet_color(d, i))
         } else {
             match d.ships_needed(i) {
                 None => (format!("{there}/!"), UNREST_HIGH),
@@ -2731,7 +2750,7 @@ pub fn status(d: &Dominion, selected: &[Entity], planet: Option<usize>) -> Strin
     for m in d.motherships.iter().filter(|m| m.alive) {
         let side = match m.owner {
             Owner::Side(s) => SIDE_NAMES[s],
-            Owner::Independent(_) => "Independent",
+            Owner::Independent => "Independent",
         };
         s.push_str(&format!(
             "\n{side} mothership: {} people ({:.0}% working, {:.0}% rebels, {:.0}% in the brig, {} escaped in pods, {} starved) · morale {:.0}% · hardship {:.0}% · unrest {:.0}% · {} ships aboard · stores {} · {}",
@@ -2756,7 +2775,7 @@ pub fn status(d: &Dominion, selected: &[Entity], planet: Option<usize>) -> Strin
         let i = planet.unwrap();
         let who = match p.owner {
             Owner::Side(s) => SIDE_NAMES[s].to_string(),
-            Owner::Independent(_) => "Independent".into(),
+            Owner::Independent => "Independent".into(),
         };
         s.push_str(&format!(
             "\nPlanet: {who}, size {}, makes {}/s, holds {} · tax {:.0}% ([ ] change it) · legitimacy {:.2}",
@@ -2818,7 +2837,7 @@ pub fn status(d: &Dominion, selected: &[Entity], planet: Option<usize>) -> Strin
                     ),
                     None => format!("{} ships without a captain", SIDE_NAMES[side]),
                 },
-                Owner::Independent(_) => "Independent garrison".into(),
+                Owner::Independent => "Independent garrison".into(),
             };
             let order = if f.morale == Morale::Routed {
                 "fleeing"
@@ -2847,7 +2866,7 @@ pub fn status(d: &Dominion, selected: &[Entity], planet: Option<usize>) -> Strin
             ));
             if f.morale == Morale::Routed {
                 s.push_str(" Routed: it no longer takes orders.");
-            } else if matches!(f.owner, Owner::Independent(_)) {
+            } else if matches!(f.owner, Owner::Independent) {
                 s.push_str(" Independents only defend.");
             } else {
                 s.push_str(" Right-click the map to move it · keys 1–6 set its formation.");
