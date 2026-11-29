@@ -50,7 +50,7 @@ fn main() {
         .filter_map(|f| {
             d.planets
                 .iter()
-                .filter(|p| matches!(p.owner, Owner::Independent(_)))
+                .filter(|p| matches!(p.owner, Owner::Independent))
                 .min_by(|a, b| a.pos.distance(f.pos).total_cmp(&b.pos.distance(f.pos)))
                 .map(|p| (f.id, p.pos))
         })
