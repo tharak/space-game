@@ -92,40 +92,6 @@ impl Proto {
     }
 }
 
-/// The component test on the start page: one running world, four pictures:
-/// the map alone, the fleets alone, the planets alone, and the mix the three
-/// switches pick.
-#[derive(Resource)]
-pub struct ComponentMaps {
-    d: Dominion,
-    cfg: VoronoiConfig,
-    view: View,
-    background: Option<Canvas>,
-    background_key: String,
-    images: [Handle<Image>; 4],
-    toggles: [bool; 3],
-    keys: [String; 4],
-    since: f32,
-}
-
-impl ComponentMaps {
-    /// A fresh world for `cfg`: two planets' worth of home, the usual garrisons.
-    fn new(cfg: &VoronoiConfig, images: [Handle<Image>; 4]) -> Self {
-        let pcfg = proto_cfg(cfg, PROTO_SIZES[1]);
-        Self {
-            d: Dominion::with_mode(&pcfg, 20, 3, Tuning::default(), Mode::Captains),
-            cfg: *cfg,
-            view: View::fit(&pcfg, VIEW_W, VIEW_H),
-            background: None,
-            background_key: String::new(),
-            images,
-            toggles: [true; 3],
-            keys: Default::default(),
-            since: 0.0,
-        }
-    }
-}
-
 /// Lab state plus each lab's cached image.
 #[derive(Resource)]
 pub struct Labs {
@@ -168,8 +134,6 @@ pub enum LabAction {
     ProtoZoom(usize, i8),
     ProtoReset(usize),
     ProtoBorders(usize),
-    /// A component switch on the start page's component test: 0 map, 1 fleets, 2 planets.
-    Component(usize),
     // Per lab
     Play(LabId),
     Reset(LabId),
@@ -553,15 +517,6 @@ pub fn setup_labs(mut commands: Commands, mut images: ResMut<Assets<Image>>, cfg
         last_cfg: cfg.0,
     });
 
-    // The component test: four pictures of one world.
-    let comp_picture = blank_image(&VoronoiConfig { w: VIEW_W, h: VIEW_H, ..pcfg });
-    let comp_images: [Handle<Image>; 4] = std::array::from_fn(|_| {
-        let mut img = comp_picture.clone();
-        img.sampler = ImageSampler::linear();
-        images.add(img)
-    });
-    commands.insert_resource(ComponentMaps::new(&cfg.0, comp_images.clone()));
-
     // --- Start page: config and the prototypes ---
     commands.spawn((StartPage, page_root(), BackgroundColor(BG), ScrollPosition::default(), GlobalZIndex(10))).with_children(|m| {
         m.spawn(page_column(1500.0)).with_children(|c| {
@@ -574,37 +529,6 @@ pub fn setup_labs(mut commands: Commands, mut images: ResMut<Assets<Image>>, cfg
             });
             c.spawn((text("Prototypes built on the Voronoi toolkit.", 14.0, DIM), Node { margin: UiRect::bottom(Val::Px(10.0)), ..default() }));
             config_card(c, "Shared by the prototypes and the labs.");
-            section_heading(c, "Components");
-            c.spawn(panel()).with_children(|p| {
-                card_title(
-                    p,
-                    "Components — how independent they are",
-                    "One running world, four pictures. The map alone (cells and highways), the fleets alone and the \
-                     planets alone, then a mix the three switches above the last picture pick: switch each part on or off \
-                     to see what it needs from the others.",
-                );
-                p.spawn(row()).with_children(|r| {
-                    for (k, name) in ["Map", "Fleets", "Planets"].iter().enumerate() {
-                        r.spawn(Node { flex_direction: FlexDirection::Column, width: Val::Percent(33.0), row_gap: Val::Px(4.0), ..default() })
-                            .with_children(|col| {
-                                col.spawn(text(*name, 13.5, GOLD));
-                                col.spawn((
-                                    ImageNode::new(comp_images[k].clone()),
-                                    Node { width: Val::Percent(100.0), aspect_ratio: Some(VIEW_W as f32 / VIEW_H as f32), ..default() },
-                                ));
-                            });
-                    }
-                });
-                p.spawn(row()).with_children(|r| {
-                    toggle(r, "Map", LabAction::Component(0));
-                    toggle(r, "Fleets", LabAction::Component(1));
-                    toggle(r, "Planets", LabAction::Component(2));
-                });
-                p.spawn((
-                    ImageNode::new(comp_images[3].clone()),
-                    Node { width: Val::Percent(100.0), aspect_ratio: Some(VIEW_W as f32 / VIEW_H as f32), flex_shrink: 0.0, ..default() },
-                ));
-            });
             section_heading(c, "Prototypes");
             c.spawn(panel()).with_children(|p| {
                 card_title(
@@ -837,7 +761,6 @@ pub fn handle_lab_buttons(
     buttons: Query<(&Interaction, &LabAction, &Enabled), Changed<Interaction>>,
     mut cfg: ResMut<LabsConfig>,
     mut labs: ResMut<Labs>,
-    mut comps: ResMut<ComponentMaps>,
     mut requests: MessageWriter<AppRequest>,
 ) {
     let labs = &mut *labs;
@@ -896,7 +819,6 @@ pub fn handle_lab_buttons(
                     }
                 }
                 LabAction::ProtoBorders(i) => labs.protos[i].borders = !labs.protos[i].borders,
-                LabAction::Component(i) => comps.toggles[i] = !comps.toggles[i],
                 LabAction::Play(lab) => {
                     if labs.playing == Some(lab) {
                         labs.playing = None;
@@ -1217,13 +1139,6 @@ pub fn handle_lab_buttons(
         }
     }
 
-    /// The component test's world runs in real time while the start page is open.
-    pub fn step_components(time: Res<Time>, phase: Res<Phase>, mut comps: ResMut<ComponentMaps>) {
-        if on_start(&phase) {
-            comps.d.step(time.delta_secs().min(0.1));
-        }
-    }
-
     /// Runs prototype01 in real time while the start page is open.
     pub fn step_proto(time: Res<Time>, phase: Res<Phase>, mut labs: ResMut<Labs>) {
         if !on_start(&phase) {
@@ -1357,54 +1272,6 @@ pub fn handle_lab_buttons(
     }
 }
 
-/// The component test's four pictures, about ten times a second, each only
-/// when its layers or the world changed. A config change rebuilds the world.
-pub fn render_components(
-    time: Res<Time>,
-    phase: Res<Phase>,
-    cfg: Res<LabsConfig>,
-    mut comps: ResMut<ComponentMaps>,
-    mut images: ResMut<Assets<Image>>,
-) {
-    if !on_start(&phase) {
-        return;
-    }
-    let comps = &mut *comps;
-    if cfg.0 != comps.cfg {
-        *comps = ComponentMaps::new(&cfg.0, std::mem::take(&mut comps.images));
-    }
-    comps.since += time.delta_secs();
-    if comps.since < 0.1 {
-        return;
-    }
-    comps.since = 0.0;
-    let bg_key = comps.d.background_key();
-    if comps.background.is_none() || comps.background_key != bg_key {
-        comps.background = Some(dominion::render_background(&comps.d, &comps.view, 1));
-        comps.background_key = bg_key;
-    }
-    let background = comps.background.as_ref().expect("the background is rendered above");
-    let none = DrawOptions { borders: false, highways: false, planets: false, fleets: false, ..Default::default() };
-    let t = comps.toggles;
-    let shown = [
-        DrawOptions { borders: true, highways: true, ..none.clone() },
-        DrawOptions { fleets: true, ..none.clone() },
-        DrawOptions { planets: true, ..none.clone() },
-        DrawOptions { borders: t[0], highways: t[0], fleets: t[1], planets: t[2], ..none },
-    ];
-    for (k, opts) in shown.iter().enumerate() {
-        let key = format!("{}|{:?}", comps.d.time, opts);
-        if key == comps.keys[k] {
-            continue;
-        }
-        let rgba = dominion::render(&comps.d, background, &comps.view, opts).to_rgba();
-        if let Some(mut img) = images.get_mut(&comps.images[k]) {
-            img.data = Some(rgba);
-        }
-        comps.keys[k] = key;
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 pub fn update_lab_ui(
     phase: Res<Phase>,
@@ -1474,7 +1341,6 @@ pub fn update_lab_ui(
 pub fn lab_button_state(
     cfg: Res<LabsConfig>,
     labs: Res<Labs>,
-    comps: Res<ComponentMaps>,
     mut buttons: Query<(&LabAction, &mut Selected, &mut Enabled, &BtnLabel)>,
     mut texts: Query<&mut Text>,
 ) {
@@ -1491,7 +1357,6 @@ pub fn lab_button_state(
             LabAction::ProtoSpeed(i, m) => !protos[i].paused && protos[i].speed == m,
             LabAction::ProtoSize(w, h) => size == (w, h),
             LabAction::ProtoBorders(i) => protos[i].borders,
-            LabAction::Component(i) => comps.toggles[i],
             LabAction::Metric(m) => c.metric == m,
             LabAction::Relax(n) => c.relax == n,
             LabAction::GrowFronts => st.grow_fronts,

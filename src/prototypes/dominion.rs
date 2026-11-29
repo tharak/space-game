@@ -43,9 +43,7 @@ use crate::sim::components::{Division, Flagship, Heading, InDivision, Morale, Mo
 pub use crate::sim::formation::Formation;
 use crate::voronoi::Vec2;
 use crate::voronoi::grid::voronoi_grid;
-use crate::voronoi::influence::weighted_scores;
 use crate::voronoi::labs::cell_color;
-use crate::voronoi::metric::Metric;
 use crate::voronoi::raster::{Canvas, Rgb};
 use crate::voronoi::rng::ParkMiller;
 use crate::voronoi::sites::VoronoiConfig;
@@ -439,6 +437,8 @@ pub struct Dominion {
     pub mode: Mode,
     /// prototype02's motherships, destroyed ones included.
     pub motherships: Vec<Mothership>,
+    /// The map's fixed Voronoi cells, per pixel (each pixel's site).
+    pub cell_grid: crate::voronoi::grid::OwnerGrid,
     pub(crate) mother_timer: f32,
     pub(crate) mother_people_timer: f32,
     /// Ships destroyed since the last maintenance phase: where, and side.
@@ -556,6 +556,7 @@ impl Dominion {
             captains: Vec::new(),
             mode,
             motherships: Vec::new(),
+            cell_grid: regions,
             mother_timer: 0.0,
             mother_people_timer: 0.0,
             recent_kills: Vec::new(),
@@ -1997,22 +1998,19 @@ impl Dominion {
     }
 }
 
-/// The map's fixed Voronoi cells: each point belongs to the nearest of the
-/// map's sites. Planets and ships don't change them.
-pub struct Cells {
-    sites: Vec<Vec2>,
-    weights: Vec<f32>,
-    metric: Metric,
-}
-
-impl Cells {
-    pub fn new(d: &Dominion) -> Self {
-        Self { sites: d.sites.clone(), weights: vec![1.0; d.sites.len()], metric: d.cfg.metric }
-    }
-
-    /// The index of the site whose cell `p` lies in (none outside the map's sites).
-    pub fn at(&self, p: Vec2) -> Option<usize> {
-        weighted_scores(&self.sites, &self.weights, p, self.metric).owner
+impl Dominion {
+    /// The site whose cell `p` lies in: the map's fixed cells, which planets
+    /// and ships don't change (none outside the map).
+    pub fn cell_at(&self, p: Vec2) -> Option<usize> {
+        if p.x < 0.0 || p.y < 0.0 {
+            return None;
+        }
+        let (x, y) = (p.x as u32, p.y as u32);
+        if x >= self.cell_grid.w || y >= self.cell_grid.h {
+            return None;
+        }
+        let o = self.cell_grid.at(x, y);
+        (o != crate::voronoi::grid::NO_OWNER).then_some(o as usize)
     }
 }
 
@@ -2427,57 +2425,59 @@ pub fn render(d: &Dominion, background: &Canvas, view: &View, opts: &DrawOptions
     let mut c = background.clone();
     let tones = tones(d);
     let z = view.zoom;
-    // The one Voronoi diagram, sampled every `step` output pixels; cells
-    // next to a different cell get every pixel computed exactly, so the
-    // borders stay smooth.
-    let step = opts.step.max(1);
-    let (gw, gh) = (w.div_ceil(step), h.div_ceil(step));
-    let cells_of = Cells::new(d);
-    let world = Vec2::new(d.cfg.w as f32, d.cfg.h as f32);
-    let sample = |x: f32, y: f32| {
-        let p = view.to_world(Vec2::new(x, y));
-        if p.x < 0.0 || p.y < 0.0 || p.x > world.x || p.y > world.y { None } else { cells_of.at(p) }
-    };
-    let mut cells: Vec<Option<usize>> = vec![None; (gw * gh) as usize];
-    for gy in 0..gh {
-        for gx in 0..gw {
-            cells[(gy * gw + gx) as usize] = sample((gx * step) as f32 + step as f32 * 0.5, (gy * step) as f32 + step as f32 * 0.5);
-        }
-    }
-    let coarse = |x: u32, y: u32| cells[((y / step) * gw + x / step) as usize];
-    let edge_cell = |gx: u32, gy: u32| {
-        let here = cells[(gy * gw + gx) as usize];
-        [(gx.wrapping_sub(1), gy), (gx + 1, gy), (gx, gy.wrapping_sub(1)), (gx, gy + 1)]
-            .iter()
-            .any(|&(nx, ny)| nx < gw && ny < gh && cells[(ny * gw + nx) as usize] != here)
-    };
-    let mut fine: Vec<Option<Option<usize>>> = vec![None; (w * h) as usize];
-    for gy in 0..gh {
-        for gx in 0..gw {
-            if !edge_cell(gx, gy) {
-                continue;
+    // The cell borders: skipped when they are off (they draw nothing then).
+    if opts.borders {
+        // The one Voronoi diagram, sampled every `step` output pixels; cells
+        // next to a different cell get every pixel computed exactly, so the
+        // borders stay smooth.
+        let step = opts.step.max(1);
+        let (gw, gh) = (w.div_ceil(step), h.div_ceil(step));
+        let world = Vec2::new(d.cfg.w as f32, d.cfg.h as f32);
+        let sample = |x: f32, y: f32| {
+            let p = view.to_world(Vec2::new(x, y));
+            if p.x < 0.0 || p.y < 0.0 || p.x > world.x || p.y > world.y { None } else { d.cell_at(p) }
+        };
+        let mut cells: Vec<Option<usize>> = vec![None; (gw * gh) as usize];
+        for gy in 0..gh {
+            for gx in 0..gw {
+                cells[(gy * gw + gx) as usize] = sample((gx * step) as f32 + step as f32 * 0.5, (gy * step) as f32 + step as f32 * 0.5);
             }
-            for y in gy * step..((gy + 1) * step).min(h) {
-                for x in gx * step..((gx + 1) * step).min(w) {
-                    fine[(y * w + x) as usize] = Some(sample(x as f32 + 0.5, y as f32 + 0.5));
+        }
+        let coarse = |x: u32, y: u32| cells[((y / step) * gw + x / step) as usize];
+        let edge_cell = |gx: u32, gy: u32| {
+            let here = cells[(gy * gw + gx) as usize];
+            [(gx.wrapping_sub(1), gy), (gx + 1, gy), (gx, gy.wrapping_sub(1)), (gx, gy + 1)]
+                .iter()
+                .any(|&(nx, ny)| nx < gw && ny < gh && cells[(ny * gw + nx) as usize] != here)
+        };
+        let mut fine: Vec<Option<Option<usize>>> = vec![None; (w * h) as usize];
+        for gy in 0..gh {
+            for gx in 0..gw {
+                if !edge_cell(gx, gy) {
+                    continue;
+                }
+                for y in gy * step..((gy + 1) * step).min(h) {
+                    for x in gx * step..((gx + 1) * step).min(w) {
+                        fine[(y * w + x) as usize] = Some(sample(x as f32 + 0.5, y as f32 + 0.5));
+                    }
                 }
             }
         }
-    }
-    let at = |x: u32, y: u32| fine[(y * w + x) as usize].unwrap_or_else(|| coarse(x, y));
-    for y in 0..h {
-        for x in 0..w {
-            let Some(site) = at(x, y) else { continue };
-            let base = c.get(x, y);
-            let mut col = base;
-            if opts.borders {
-                let right = if x + 1 < w { at(x + 1, y) } else { Some(site) };
-                let down = if y + 1 < h { at(x, y + 1) } else { Some(site) };
-                if (right.is_some() && right != Some(site)) || (down.is_some() && down != Some(site)) {
-                    col = CELL_EDGE;
+        let at = |x: u32, y: u32| fine[(y * w + x) as usize].unwrap_or_else(|| coarse(x, y));
+        for y in 0..h {
+            for x in 0..w {
+                let Some(site) = at(x, y) else { continue };
+                let base = c.get(x, y);
+                let mut col = base;
+                if opts.borders {
+                    let right = if x + 1 < w { at(x + 1, y) } else { Some(site) };
+                    let down = if y + 1 < h { at(x, y + 1) } else { Some(site) };
+                    if (right.is_some() && right != Some(site)) || (down.is_some() && down != Some(site)) {
+                        col = CELL_EDGE;
+                    }
                 }
+                c.set(x as i32, y as i32, col);
             }
-            c.set(x as i32, y as i32, col);
         }
     }
     // Highways.

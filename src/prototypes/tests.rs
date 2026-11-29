@@ -324,13 +324,13 @@ fn both_sides_present_stops_the_capture() {
 fn the_voronoi_cells_are_fixed_whatever_the_planets_and_ships_do() {
     let mut d = world();
     let probes: Vec<Vec2> = (0..400).step_by(23).flat_map(|y| (0..720).step_by(31).map(move |x| Vec2::new(x as f32, y as f32))).collect();
-    let before: Vec<Option<usize>> = probes.iter().map(|p| Cells::new(&d).at(*p)).collect();
+    let before: Vec<Option<usize>> = probes.iter().map(|p| d.cell_at(*p)).collect();
     assert!(before.iter().all(|c| c.is_some_and(|i| i < d.sites.len())));
     // A big fleet and a planet change hands: no cell moves.
     let home = d.planets.iter().position(|p| p.owner == BLUE).unwrap();
     d.add_fleet(RED, d.planets[home].pos + Vec2::new(40.0, 0.0), WEST, 60, None);
     d.planets[home].value = 1;
-    let after: Vec<Option<usize>> = probes.iter().map(|p| Cells::new(&d).at(*p)).collect();
+    let after: Vec<Option<usize>> = probes.iter().map(|p| d.cell_at(*p)).collect();
     assert_eq!(before, after);
 }
 
@@ -1114,3 +1114,4 @@ fn voxel_ships_are_drawn_and_the_mothership_is_the_bigger_model() {
     assert!(art.ship.px.iter().flatten().count() > 100);
     assert!(art.mothership.len > art.ship.len, "the mothership is the bigger model");
 }
+
