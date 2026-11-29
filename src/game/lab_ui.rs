@@ -65,7 +65,6 @@ struct Proto {
     /// Left button held on the map: where the press started and where the
     /// cursor is now (picture pixels), and whether it became a box drag.
     drag: Option<(MapVec, MapVec, bool)>,
-    regions: bool,
     borders: bool,
     paused: bool,
     speed: u32,
@@ -134,7 +133,6 @@ pub enum LabAction {
     /// Zoom the prototype map by a factor (around its centre); 0 = fit.
     ProtoZoom(usize, i8),
     ProtoReset(usize),
-    ProtoRegions(usize),
     ProtoBorders(usize),
     // Per lab
     Play(LabId),
@@ -347,7 +345,6 @@ fn proto_buttons(r: &mut ChildSpawnerCommands, i: usize) {
     for m in [1, 2, 4] {
         button_for(r, &format!("{m}×"), LabAction::ProtoSpeed(i, m), BtnKind::Choice);
     }
-    toggle(r, "Cells", LabAction::ProtoRegions(i));
     toggle(r, "Patch edges", LabAction::ProtoBorders(i));
     button_for(r, "Reset", LabAction::ProtoReset(i), BtnKind::Normal);
     button_for(r, "Zoom −", LabAction::ProtoZoom(i, -1), BtnKind::Normal);
@@ -496,7 +493,6 @@ pub fn setup_labs(mut commands: Commands, mut images: ResMut<Assets<Image>>, cfg
         selected: Vec::new(),
         selected_planet: None,
         drag: None,
-        regions: true,
         borders: true,
         paused: false,
         speed: 1,
@@ -822,7 +818,6 @@ pub fn handle_lab_buttons(
                         d => proto.camera.zoom_at(centre, if d > 0 { 1.5 } else { 1.0 / 1.5 }, &proto.d.cfg),
                     }
                 }
-                LabAction::ProtoRegions(i) => labs.protos[i].regions = !labs.protos[i].regions,
                 LabAction::ProtoBorders(i) => labs.protos[i].borders = !labs.protos[i].borders,
                 LabAction::Play(lab) => {
                     if labs.playing == Some(lab) {
@@ -1209,7 +1204,7 @@ pub fn handle_lab_buttons(
             // Half-resolution regions while zooming or panning, sharp once still.
             let bg_step = if proto.camera_still < 0.25 { 2 } else { 1 };
             let marquee = proto.drag.filter(|d| d.2).map(|d| (d.0, d.1));
-            let opts = DrawOptions { regions: proto.regions, borders: proto.borders, selected: proto.selected.clone(), marquee, step: 3, planet: proto.selected_planet };
+            let opts = DrawOptions { borders: proto.borders, selected: proto.selected.clone(), marquee, step: 3, planet: proto.selected_planet };
             let key = format!(
                 "{}|{:?}|{:?}|{bg_step}|{:?}|{:?}",
                 proto.d.time,
@@ -1361,7 +1356,6 @@ pub fn lab_button_state(
             LabAction::ProtoPause(i) => protos[i].paused,
             LabAction::ProtoSpeed(i, m) => !protos[i].paused && protos[i].speed == m,
             LabAction::ProtoSize(w, h) => size == (w, h),
-            LabAction::ProtoRegions(i) => protos[i].regions,
             LabAction::ProtoBorders(i) => protos[i].borders,
             LabAction::Metric(m) => c.metric == m,
             LabAction::Relax(n) => c.relax == n,

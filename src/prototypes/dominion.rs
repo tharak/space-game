@@ -2006,7 +2006,6 @@ impl Cells {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct DrawOptions {
-    pub regions: bool,
     pub borders: bool,
     /// Selected ships.
     pub selected: Vec<Entity>,
@@ -2020,7 +2019,7 @@ pub struct DrawOptions {
 
 impl Default for DrawOptions {
     fn default() -> Self {
-        Self { regions: true, borders: true, selected: Vec::new(), marquee: None, step: 3, planet: None }
+        Self { borders: true, selected: Vec::new(), marquee: None, step: 3, planet: None }
     }
 }
 
@@ -2030,6 +2029,10 @@ const OUTSIDE: Rgb = [6, 7, 11];
 const CONTESTED: Rgb = [150, 140, 160];
 const WHITE: Rgb = [240, 240, 240];
 const INK: Rgb = [10, 10, 14];
+/// Cell borders: a little lighter than the space they are drawn on.
+const CELL_EDGE: Rgb = [58, 66, 96];
+/// Map area (world px²) per star.
+const STAR_AREA: f32 = 1200.0;
 const GOLD: Rgb = [235, 190, 80];
 const HIT: Rgb = [255, 230, 150];
 const SHAKEN: Rgb = [255, 209, 102];
@@ -2358,6 +2361,18 @@ pub fn render_background(d: &Dominion, view: &View, step: u32) -> Canvas {
             }
         }
     }
+    // Stars: a fixed field over the map, so it pans and zooms with it.
+    let mut rng = ParkMiller::new(d.cfg.seed as i64 * 19 + 7);
+    for _ in 0..(d.cfg.w as f32 * d.cfg.h as f32 / STAR_AREA) as usize {
+        let p = Vec2::new(rng.next_float() * world.x, rng.next_float() * world.y);
+        let brightness = rng.next_float();
+        let at = view.to_screen(p);
+        let (x, y) = (at.x.round() as i32, at.y.round() as i32);
+        if x < 0 || y < 0 || x >= view.w as i32 || y >= view.h as i32 {
+            continue;
+        }
+        c.set(x, y, mix(SPACE, [225, 230, 255], 0.25 + 0.75 * brightness * brightness));
+    }
     c
 }
 
@@ -2425,12 +2440,12 @@ pub fn render(d: &Dominion, background: &Canvas, view: &View, opts: &DrawOptions
         for x in 0..w {
             let Some(site) = at(x, y) else { continue };
             let base = c.get(x, y);
-            let mut col = if opts.regions { mix(base, cell_color(site), 0.2) } else { base };
+            let mut col = base;
             if opts.borders {
                 let right = if x + 1 < w { at(x + 1, y) } else { Some(site) };
                 let down = if y + 1 < h { at(x, y + 1) } else { Some(site) };
                 if (right.is_some() && right != Some(site)) || (down.is_some() && down != Some(site)) {
-                    col = INK;
+                    col = CELL_EDGE;
                 }
             }
             c.set(x as i32, y as i32, col);

@@ -11,7 +11,7 @@ A real-time fleet battle with hundreds of ships a side, in Rust with [Bevy 0.19]
 The start page's prototype, in real time (Pause, 1×, 2×, 4×). Code: `src/prototypes/dominion.rs`.
 
 - **Planets:** some of the Voronoi regions hold a planet (Sites and Planets sliders). Each builds ships into its own garrison fleet: one every 15 s ÷ the planet's size (1–3), set by the Production slider.
-- **Map:** the Voronoi diagram is fixed: its cells are the map's sites, and planets and ships don't change them. Cells are only drawn (Regions toggle), tinted per cell; nothing about ownership or supply depends on them.
+- **Map:** the Voronoi diagram is fixed: its cells are the map's sites, and planets and ships don't change them. Every cell is the same colour as the space, with thin borders (Borders toggle), over a fixed field of stars that pans and zooms with the map. Nothing about ownership or supply depends on the cells.
 - **Highways:** the Delaunay triangulation of the planets (code: `src/prototypes/highways.rs`). Fleets only travel along its edges. A right-click goes to the nearest point on a highway, by the shortest route along the highways, so a fleet can stop halfway along a road to block it. The selected fleet's route shows as gold dashes.
 - **Supply:** three resources, ammo, food and parts, with no global purse. Each point of a planet's size produces one kind, shown by the icons above the planet (ammo a red triangle, food a green disc, parts a grey square), into the planet's own stock at Income (4) × tax (20 %) a second. Home planets are size 3 and make all three. Every combat ship carries its own stores (up to 10 ammo, 3 food, 2 parts), split evenly within its fleet at each 5 s maintenance phase.
   - No ammo: the ship can't fire (each shot uses 0.1).
