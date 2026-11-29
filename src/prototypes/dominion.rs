@@ -94,7 +94,7 @@ pub const NEED_SHARE: f32 = 0.5;
 pub const CONVOY_SECS: f32 = 1.0;
 /// Seconds between placing the supply ships behind their fleets.
 pub const SUPPLY_SECS: f32 = 0.25;
-pub const SIDE_COLORS: [Rgb; 2] = [[70, 130, 220], [215, 80, 70]];
+const SIDE_COLORS: [Rgb; 2] = [[70, 130, 220], [215, 80, 70]];
 /// A planet's tax until its owner changes it (legitimacy 0.8, near the
 /// NetLogo model's default of 0.82).
 pub const DEFAULT_TAX: f32 = 0.2;
@@ -2051,7 +2051,7 @@ const INK: Rgb = [10, 10, 14];
 /// Cell borders: a little lighter than the space they are drawn on.
 const CELL_EDGE: Rgb = [58, 66, 96];
 /// Independent ships with no planet to take a colour from.
-pub const INDEPENDENT_COLOR: Rgb = [150, 150, 160];
+const INDEPENDENT_COLOR: Rgb = [150, 150, 160];
 /// Map area (world px²) per star.
 const STAR_AREA: f32 = 1200.0;
 const GOLD: Rgb = [235, 190, 80];
@@ -2598,14 +2598,13 @@ pub fn render(d: &Dominion, background: &Canvas, view: &View, opts: &DrawOptions
                 draw_icon(&mut c, supply_kind(&cargo), *s, (r * 0.6).max(2.0));
                 continue;
             }
-            let slot = voxel::slot(f.owner);
             // A mothership: its hull, with its ships aboard counted on it.
             if let Some(m) = f.ship_ids.get(k).and_then(|e| d.mothership_of_ship(*e)) {
                 let len = dart_scale * MOTHERSHIP_LEN;
                 if selected {
                     c.circle(*s, len * 0.6, GOLD, 1.0);
                 }
-                voxel::draw(&mut c, &voxel::art().mothership[slot], *s, *heading, len);
+                voxel::draw(&mut c, &voxel::art().mothership, *s, *heading, len);
                 draw_text(&mut c, *s, &m.carried.to_string(), WHITE);
                 continue;
             }
@@ -2615,7 +2614,7 @@ pub fn render(d: &Dominion, background: &Canvas, view: &View, opts: &DrawOptions
             if selected {
                 c.circle(*s, len * 0.6, GOLD, 1.0);
             }
-            voxel::draw(&mut c, &voxel::art().ship[slot], *s, *heading, len);
+            voxel::draw(&mut c, &voxel::art().ship, *s, *heading, len);
             if flagship {
                 c.disc(*s, (dart_scale * 2.5).max(1.5), GOLD, 1.0);
             }

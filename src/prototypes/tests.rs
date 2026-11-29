@@ -1108,11 +1108,9 @@ fn each_layer_draws_on_its_own() {
 }
 
 #[test]
-fn voxel_ships_take_their_owners_colour() {
+fn voxel_ships_are_drawn_and_the_mothership_is_the_bigger_model() {
     use super::voxel;
     let art = voxel::art();
-    let blue = art.ship[0].px.iter().flatten().filter(|c| c[2] > c[0] + 40).count();
-    let red = art.ship[1].px.iter().flatten().filter(|c| c[0] > c[2] + 40).count();
-    assert!(blue > 20 && red > 20, "blue {blue}, red {red}");
-    assert!(art.mothership[0].len > art.ship[0].len, "the mothership is the bigger model");
+    assert!(art.ship.px.iter().flatten().count() > 100);
+    assert!(art.mothership.len > art.ship.len, "the mothership is the bigger model");
 }

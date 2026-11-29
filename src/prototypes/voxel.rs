@@ -1,12 +1,10 @@
 //! Ships as voxel models (MagicaVoxel `.vox`), drawn top-down. A model is
-//! read once into a sprite per owner: its top voxels, lit a little by height,
-//! with the grey hull tinted in the owner's colour and the coloured details
-//! (lights, cannons) kept, only nudged toward it. Forward is the model's +y
-//! (its bow); a sprite is turned to the ship's heading when drawn.
+//! read once into a sprite: its top voxels, lit a little by height, in their
+//! own colours. Forward is the model's +y (its bow); a sprite is turned to
+//! the ship's heading when drawn.
 
 use std::sync::OnceLock;
 
-use super::dominion::{INDEPENDENT_COLOR, Owner, SIDE_COLORS};
 use crate::voronoi::Vec2;
 use crate::voronoi::raster::{Canvas, Rgb};
 
@@ -77,20 +75,7 @@ impl Sprite {
     }
 }
 
-/// The team colour a hull takes: grey hull shaded by its brightness; the
-/// coloured details are nudged toward it.
-fn tint(c: Rgb, team: Rgb) -> Rgb {
-    let (r, g, b) = (c[0] as f32, c[1] as f32, c[2] as f32);
-    let (hi, lo) = (r.max(g).max(b), r.min(g).min(b));
-    if hi - lo < 40.0 {
-        let k = 0.35 + 0.65 * (hi / 255.0);
-        [0, 1, 2].map(|i| (team[i] as f32 * k).round().min(255.0) as u8)
-    } else {
-        [0, 1, 2].map(|i| (c[i] as f32 * 0.7 + team[i] as f32 * 0.3).round() as u8)
-    }
-}
-
-fn sprite(m: &Model, team: Rgb) -> Sprite {
+fn sprite(m: &Model) -> Sprite {
     let [sx, sy, sz] = m.size.map(|v| v as usize);
     let mut top: Vec<Option<(u32, u8)>> = vec![None; sx * sy];
     for &(x, y, z, i) in &m.cells {
@@ -102,38 +87,21 @@ fn sprite(m: &Model, team: Rgb) -> Sprite {
     let mut px = vec![None; sx * sy];
     for u in 0..sy {
         for v in 0..sx {
-            // Lateral: the sprite's v is the model's x, so starboard is on
-            // the same side as the model's +x (a mirror-free turn).
             if let Some((z, i)) = top[u * sx + v] {
                 let base = m.palette[i as usize - 1];
                 let lit = 0.72 + 0.28 * (z as f32 / sz.max(1) as f32);
                 let c = [0, 1, 2].map(|k| (base[k] as f32 * lit).round() as u8);
-                px[u * sx + v] = Some(tint(c, team));
+                px[u * sx + v] = Some(c);
             }
         }
     }
     Sprite { len: sy, wid: sx, px }
 }
 
-/// The owner's sprites: a ship and a mothership.
+/// The sprites: a combat ship and a mothership.
 pub struct Art {
-    pub ship: [Sprite; 3],
-    pub mothership: [Sprite; 3],
-}
-
-/// Which of the three owner slots an owner draws in: Blue, Red, Independent.
-pub fn slot(o: Owner) -> usize {
-    match o {
-        Owner::Side(s) => s.min(1),
-        Owner::Independent => 2,
-    }
-}
-
-fn team(slot: usize) -> Rgb {
-    match slot {
-        0 | 1 => SIDE_COLORS[slot],
-        _ => INDEPENDENT_COLOR,
-    }
+    pub ship: Sprite,
+    pub mothership: Sprite,
 }
 
 static ART: OnceLock<Art> = OnceLock::new();
@@ -143,10 +111,7 @@ pub fn art() -> &'static Art {
     ART.get_or_init(|| {
         let ship = read(SHIP_VOX).expect("assets/voxel/ship.vox is a MagicaVoxel model");
         let mothership = read(MOTHERSHIP_VOX).expect("assets/voxel/mothership.vox is a MagicaVoxel model");
-        Art {
-            ship: [0, 1, 2].map(|s| sprite(&ship, team(s))),
-            mothership: [0, 1, 2].map(|s| sprite(&mothership, team(s))),
-        }
+        Art { ship: sprite(&ship), mothership: sprite(&mothership) }
     })
 }
 
