@@ -182,8 +182,9 @@ pub enum SliderParam {
     CrewPerShip,
     LaunchRate,
     StartPopulation,
-    MoraleShortage,
-    MoraleCrowding,
+    HungerHardship,
+    PartsHardship,
+    CrowdHardship,
     MothershipBuild,
     GrowRadius,
     Crack,
@@ -216,8 +217,7 @@ impl SliderParam {
             SliderParam::CrewPerShip => (1.0, 60.0, 1.0),
             SliderParam::LaunchRate => (0.1, 5.0, 0.1),
             SliderParam::StartPopulation => (50.0, 1100.0, 10.0),
-            SliderParam::MoraleShortage => (0.0, 0.3, 0.01),
-            SliderParam::MoraleCrowding => (0.0, 0.3, 0.01),
+            SliderParam::HungerHardship | SliderParam::PartsHardship | SliderParam::CrowdHardship => (0.0, 1.0, 0.05),
             SliderParam::MothershipBuild => (2.0, 120.0, 1.0),
             SliderParam::GrowRadius => (0.0, LabState::grow_max(cfg), 1.0),
             SliderParam::Crack => (0.5, 10.0, 0.1),
@@ -253,8 +253,9 @@ impl SliderParam {
             SliderParam::CrewPerShip => carrier.d.tuning.crew_per_ship,
             SliderParam::LaunchRate => carrier.d.tuning.launch_rate,
             SliderParam::StartPopulation => carrier.d.tuning.start_population,
-            SliderParam::MoraleShortage => carrier.d.tuning.morale_shortage,
-            SliderParam::MoraleCrowding => carrier.d.tuning.morale_crowding,
+            SliderParam::HungerHardship => carrier.d.tuning.hunger_hardship,
+            SliderParam::PartsHardship => carrier.d.tuning.parts_hardship,
+            SliderParam::CrowdHardship => carrier.d.tuning.crowd_hardship,
             SliderParam::MothershipBuild => carrier.d.tuning.mothership_build_secs,
             SliderParam::GrowRadius => st.grow_radius,
             SliderParam::Crack => st.crack,
@@ -287,8 +288,9 @@ impl SliderParam {
             SliderParam::CrewPerShip => format!("{v:.0} people to crew a ship aboard"),
             SliderParam::LaunchRate => format!("{v:.1} ships launched a second (all working)"),
             SliderParam::StartPopulation => format!("{v:.0} people at the start (Reset)"),
-            SliderParam::MoraleShortage => format!("−{:.0}% morale per empty store (÷3) a phase", v * 100.0),
-            SliderParam::MoraleCrowding => format!("−{:.0}% morale per 100% crowding a phase", v * 100.0),
+            SliderParam::HungerHardship => format!("+{v:.2} hardship when food runs out (× the unmet need)"),
+            SliderParam::PartsHardship => format!("+{v:.2} hardship per hull share left unrepaired (no parts)"),
+            SliderParam::CrowdHardship => format!("+{v:.2} hardship at 100% crowding"),
             SliderParam::MothershipBuild => format!("{v:.0} s to build a ship aboard (all working)"),
             SliderParam::GrowRadius => format!("{v:.0} px"),
             SliderParam::Crack => format!("{v:.1}"),
@@ -453,8 +455,9 @@ fn set_slider(param: SliderParam, v: f32, cfg: &mut VoronoiConfig, labs: &mut La
         SliderParam::CrewPerShip => carrier.d.tuning.crew_per_ship = v,
         SliderParam::LaunchRate => carrier.d.tuning.launch_rate = v,
         SliderParam::StartPopulation => carrier.d.tuning.start_population = v,
-        SliderParam::MoraleShortage => carrier.d.tuning.morale_shortage = v,
-        SliderParam::MoraleCrowding => carrier.d.tuning.morale_crowding = v,
+        SliderParam::HungerHardship => carrier.d.tuning.hunger_hardship = v,
+        SliderParam::PartsHardship => carrier.d.tuning.parts_hardship = v,
+        SliderParam::CrowdHardship => carrier.d.tuning.crowd_hardship = v,
         SliderParam::MothershipBuild => carrier.d.tuning.mothership_build_secs = v,
         SliderParam::GrowRadius => {
             labs.state.grow_radius = v;
@@ -617,8 +620,9 @@ pub fn setup_labs(mut commands: Commands, mut images: ResMut<Assets<Image>>, cfg
                     "prototype02 — Motherships",
                     "One mothership a side, a carrier: its ships ride inside and launch only when a hostile fleet or \
                      planet comes within reach, then dock again when it's calm. It is no Voronoi site. Its people run \
-                     the rebellion model with legitimacy = morale. Shortages, crowding (more ships than people to \
-                     crew them), losses and hull damage lower morale; victories raise it. The people at work (not \
+                     the rebellion model. Its hardship comes from unmet food, hull left unrepaired for want of parts, and \
+                     crowding (more ships than people to crew them); legitimacy (morale) falls with that hardship, losses \
+                     and hull damage, and victories raise it. The people at work (not \
                      rebelling, not in the brig) crew it: speed, launching, repairs and building ships aboard (out \
                      of parts) all follow them. Ships aboard keep order (cops). Fed, the people grow; starving or \
                      hit, they die. Past the revolt share the rebels leave in escape pods. Click it for its view; select ships near it \
@@ -641,8 +645,9 @@ pub fn setup_labs(mut commands: Commands, mut images: ResMut<Assets<Image>>, cfg
                 slider(p, "Launch rate", SliderParam::LaunchRate);
                 slider(p, "Build aboard", SliderParam::MothershipBuild);
                 slider(p, "Start people", SliderParam::StartPopulation);
-                slider(p, "Morale: shortage", SliderParam::MoraleShortage);
-                slider(p, "Morale: crowding", SliderParam::MoraleCrowding);
+                slider(p, "Hardship: hunger", SliderParam::HungerHardship);
+                slider(p, "Hardship: no parts", SliderParam::PartsHardship);
+                slider(p, "Hardship: crowding", SliderParam::CrowdHardship);
             });
         });
     });

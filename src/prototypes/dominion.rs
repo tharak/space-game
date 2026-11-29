@@ -181,16 +181,21 @@ pub struct Tuning {
     pub deploy_ranges: f32,
     /// What a mothership's stores hold.
     pub mothership_cap: Stock,
-    /// Morale per maintenance phase: lost for each empty kind (÷3), for
-    /// crowding, per ship lost, per share of hull lost; gained per planet
-    /// taken, per enemy ship destroyed, and while all is well.
-    pub morale_shortage: f32,
-    pub morale_crowding: f32,
+    /// A mothership's hardship (what its people suffer, 0..1) is the sum of:
+    /// the share of its food need it could not meet, × `hunger_hardship`;
+    /// the share of its hull left unrepaired for want of parts, ×
+    /// `parts_hardship`; and its crowding (ships aboard beyond what its
+    /// people can crew, capped at 100%), × `crowd_hardship`.
+    pub hunger_hardship: f32,
+    pub parts_hardship: f32,
+    pub crowd_hardship: f32,
+    /// Morale (legitimacy) relaxes toward 1 − hardship − losses − damage over
+    /// a few phases. Per ship lost, per share of hull lost, it is lower; per
+    /// planet taken and per enemy ship destroyed it jumps up.
     pub morale_loss: f32,
     pub morale_damage: f32,
     pub morale_capture: f32,
     pub morale_kill: f32,
-    pub morale_recover: f32,
     /// Cops in a planet's rebellion model per ship nearby, divided by the
     /// planet's size (bigger populations need more ships).
     pub cops_per_ship: f32,
@@ -235,13 +240,13 @@ impl Default for Tuning {
             launch_rate: 1.0,
             deploy_ranges: 3.0,
             mothership_cap: [200.0, 200.0, 100.0],
-            morale_shortage: 0.05,
-            morale_crowding: 0.05,
+            hunger_hardship: 0.6,
+            parts_hardship: 0.3,
+            crowd_hardship: 0.3,
             morale_loss: 0.02,
             morale_damage: 0.5,
             morale_capture: 0.1,
             morale_kill: 0.01,
-            morale_recover: 0.01,
             cops_per_ship: 40.0,
             war_hardship: 0.3,
             revolt_share: 0.25,
@@ -2798,16 +2803,21 @@ pub fn status(d: &Dominion, selected: &[Entity], planet: Option<usize>) -> Strin
             Owner::Independent(_) => "Independent",
         };
         s.push_str(&format!(
-            "\n{side} mothership: {} people ({:.0}% working, {:.0}% rebels, {:.0}% in the brig, {} escaped in pods) · morale {:.0}% · unrest {:.0}% · {} ships aboard · stores {}",
+            "\n{side} mothership: {} people ({:.0}% working, {:.0}% rebels, {:.0}% in the brig, {} escaped in pods) · morale {:.0}% · hardship {:.0}% · unrest {:.0}% · {} ships aboard · stores {} · {}",
             m.people.population(),
             m.working() * 100.0,
             m.people.active_share() * 100.0,
             m.people.jailed_share() * 100.0,
             m.escaped,
             m.morale * 100.0,
+            m.hardship * 100.0,
             m.unrest * 100.0,
             m.carried,
-            stock_text(&m.stores)
+            stock_text(&m.stores),
+            match super::rebellion::calm_cops(m.morale, m.hardship) {
+                Some(n) => format!("{n:.0} cops calm it"),
+                None => "no garrison calms it".to_string(),
+            }
         ));
     }
     if let Some(p) = planet.and_then(|i| d.planets.get(i)) {

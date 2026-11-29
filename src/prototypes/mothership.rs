@@ -1,13 +1,15 @@
 //! prototype02's motherships: carriers with a population. A mothership
 //! carries its ships inside and launches them (its wing) only when a
 //! hostile fleet or planet comes near; they dock again when it's calm. Its
-//! people run the rebellion model with legitimacy = morale, and the ones
-//! working (not rebelling, not in the brig) crew it: speed, building ships
-//! aboard, launching and repairs all scale with them. Morale falls with
-//! shortages, crowding (more ships than the people can crew), losses and
-//! hull damage, and rises with victories; past the revolt share the rebels
-//! leave in escape pods, and the population drops. Its ships keep order
-//! (cops) whether aboard or out fighting. It is not a Voronoi site.
+//! people run the rebellion model with legitimacy = morale and hardship from
+//! their provisions: unmet food, hull left unrepaired for want of parts, and
+//! crowding (more ships than the people can crew). Morale relaxes toward
+//! what that hardship and the losses and hull damage leave, and victories
+//! lift it. The ones working (not rebelling, not in the brig) crew it: speed,
+//! building ships aboard, launching and repairs all scale with them. Past the
+//! revolt share the rebels leave in escape pods, and the population drops.
+//! Its ships keep order (cops) whether aboard or out fighting. It is not a
+//! Voronoi site.
 
 use bevy::prelude::Entity;
 
@@ -31,8 +33,12 @@ pub struct Mothership {
     pub ship: Entity,
     pub fleet: u32,
     pub people: Rebellion,
-    /// 0..1; it is also the people's legitimacy.
+    /// 0..1; it is also the people's legitimacy. It relaxes toward what the
+    /// hardship and losses leave.
     pub morale: f32,
+    /// 0..1, from the last maintenance phase: unmet food, unrepaired hull and
+    /// crowding. It is the people's hardship.
+    pub hardship: f32,
     /// Smoothed rebel share.
     pub unrest: f32,
     pub stores: Stock,
@@ -99,6 +105,7 @@ impl Dominion {
             fleet,
             people,
             morale: 1.0,
+            hardship: 0.0,
             unrest: 0.0,
             stores: t.mothership_cap.map(|v| v * 0.5),
             carried,
@@ -197,8 +204,8 @@ impl Dominion {
                 let m = &mut self.motherships[mi];
                 // Its ships keep order aboard even when they are out fighting.
                 m.cops = (((m.carried + out) as f32 * t.cops_per_ship / 3.0).round() as usize).min(super::dominion::MAX_COPS);
-                let (legit, cops) = (m.morale, m.cops);
-                m.people.step(legit, 0.0, cops, &self.rebellion);
+                let (legit, hardship, cops) = (m.morale, m.hardship, m.cops);
+                m.people.step(legit, hardship, cops, &self.rebellion);
                 let share = m.people.active_share();
                 m.unrest += (share - m.unrest) * UNREST_STEP_SECS / UNREST_SMOOTH_SECS;
                 if m.unrest > t.revolt_share {
@@ -394,6 +401,7 @@ impl Dominion {
             // Food.
             let pop = m.people.population();
             let need = pop as f32 * t.food_per_person;
+            let food_gap = if need > 0.0 { ((need - m.stores[FOOD]) / need).clamp(0.0, 1.0) } else { 0.0 };
             let starving = m.stores[FOOD] < need;
             m.stores[FOOD] = (m.stores[FOOD] - need).max(0.0);
             if starving {
@@ -413,6 +421,7 @@ impl Dominion {
             let fix = (max - hull).max(0.0).min(m.stores[PARTS] * t.hull_per_part * working);
             m.stores[PARTS] -= if t.hull_per_part > 0.0 { fix / t.hull_per_part } else { 0.0 };
             let hull = hull + fix;
+            let parts_gap = ((max - hull) / max.max(1e-6)).clamp(0.0, 1.0);
             m.hull_seen = hull;
             if let Some(mut s) = self.world.get_mut::<Ship>(ship) {
                 s.hull = hull;
@@ -429,16 +438,13 @@ impl Dominion {
                 m.carried += 1;
                 m.build -= 1.0;
             }
-            // Morale.
-            let shortage = m.stores.iter().filter(|v| **v < 1.0).count() as f32 / 3.0;
-            let crowding = m.crowding(t.crew_per_ship);
-            let mut morale = m.morale - shortage * t.morale_shortage - crowding * t.morale_crowding - m.lost as f32 * t.morale_loss
-                - damage * t.morale_damage
-                + m.captures as f32 * t.morale_capture
-                + m.kills as f32 * t.morale_kill;
-            if shortage == 0.0 && crowding == 0.0 {
-                morale += t.morale_recover;
-            }
+            // Hardship from provisions and crowding; legitimacy (morale) relaxes
+            // toward what that and the losses leave, and victories lift it.
+            let crowding = m.crowding(t.crew_per_ship).min(1.0);
+            m.hardship = (t.hunger_hardship * food_gap + t.parts_hardship * parts_gap + t.crowd_hardship * crowding).clamp(0.0, 1.0);
+            let target = (1.0 - m.hardship - m.lost as f32 * t.morale_loss - damage * t.morale_damage).clamp(0.0, 1.0);
+            let relax = (MAINTENANCE_SECS / UNREST_SMOOTH_SECS).min(1.0);
+            let morale = m.morale + (target - m.morale) * relax + m.captures as f32 * t.morale_capture + m.kills as f32 * t.morale_kill;
             m.morale = morale.clamp(0.0, 1.0);
             m.lost = 0;
             m.kills = 0;

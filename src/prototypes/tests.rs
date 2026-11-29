@@ -967,14 +967,57 @@ fn shortages_and_crowding_cost_morale_and_low_morale_breeds_rebels() {
     assert!(d.motherships[i].people.active_share() > 0.1);
 }
 
+/// Mothership `i` with no food: its own stores empty, and its home planet
+/// has none to give (and makes nothing). Its ships aboard stay (they are
+/// its cops).
+fn starve(d: &mut Dominion, i: usize) {
+    d.motherships[i].stores[FOOD] = 0.0;
+    let home = d.planets.iter().position(|p| p.owner == d.motherships[i].owner).unwrap();
+    d.planets[home].stock = [0.0; 3];
+    d.planets[home].produces = [AMMO; 3];
+    d.planets[home].value = 0;
+}
+
+#[test]
+fn starving_costs_morale_and_people_but_a_fed_mothership_stays_calm() {
+    let mut fed = carrier_world();
+    let mut starved = carrier_world();
+    let i = fed.motherships.iter().position(|m| m.owner == BLUE).unwrap();
+    starve(&mut starved, i);
+    for _ in 0..40 {
+        fed.step(0.5);
+        starved.step(0.5);
+    }
+    let (f, s) = (&fed.motherships[i], &starved.motherships[i]);
+    assert_eq!(f.hardship, 0.0);
+    assert!(s.hardship >= 0.5, "hardship {}", s.hardship);
+    assert!(s.morale < f.morale, "{} vs {}", s.morale, f.morale);
+    assert!(s.people.population() < f.people.population());
+}
+
+#[test]
+fn restocked_food_lifts_morale_back_up() {
+    let mut d = carrier_world();
+    let i = d.motherships.iter().position(|m| m.owner == BLUE).unwrap();
+    starve(&mut d, i);
+    d.step(2.0 * MAINTENANCE_SECS + 0.1);
+    let low = d.motherships[i].morale;
+    assert!(d.motherships[i].hardship > 0.5 && low < 0.9, "hardship {}, morale {low}", d.motherships[i].hardship);
+    d.motherships[i].stores[FOOD] = d.tuning.mothership_cap[FOOD];
+    d.step(3.0 * MAINTENANCE_SECS + 0.1);
+    let m = &d.motherships[i];
+    assert_eq!(m.hardship, 0.0);
+    assert!(m.morale > low, "{} then {}", low, m.morale);
+}
+
 #[test]
 fn past_the_revolt_share_the_rebels_leave_in_escape_pods() {
     let mut d = carrier_world();
     let i = d.motherships.iter().position(|m| m.owner == BLUE).unwrap();
     let before = d.motherships[i].people.population();
-    d.motherships[i].morale = 0.0;
+    starve(&mut d, i);
+    // No cops aboard (the wing is out): nothing holds the hungry in check.
     d.motherships[i].carried = 0;
-    d.tuning.morale_recover = 0.0;
     let mut pods = false;
     for _ in 0..40 {
         d.step(0.5);
