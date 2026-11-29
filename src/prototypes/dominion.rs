@@ -501,6 +501,15 @@ impl Dominion {
             order.swap(i, j.min(i));
         }
         order.sort_by_key(|i| edge.contains(&(*i as u32)));
+        // The home planets: the sites furthest left and right, so the two sides
+        // start at opposite ends of the map (they are the first planets).
+        if sites.len() >= 2 {
+            let west = (0..sites.len()).min_by(|a, b| sites[*a].x.total_cmp(&sites[*b].x)).unwrap();
+            let east = (0..sites.len()).filter(|i| *i != west).max_by(|a, b| sites[*a].x.total_cmp(&sites[*b].x)).unwrap();
+            order.retain(|i| *i != west && *i != east);
+            order.insert(0, west);
+            order.insert(1, east);
+        }
         let mut list: Vec<Planet> = Vec::new();
         for &site in order.iter().take(planets.max(2).min(sites.len())) {
             let roll = rng.next_float();

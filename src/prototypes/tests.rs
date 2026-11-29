@@ -1115,3 +1115,14 @@ fn voxel_ships_are_drawn_and_the_mothership_is_the_bigger_model() {
     assert!(art.mothership.len > art.ship.len, "the mothership is the bigger model");
 }
 
+
+#[test]
+fn the_home_planets_are_at_opposite_ends_of_the_map() {
+    for seed in 1..=8 {
+        let cfg = VoronoiConfig { seed, ..cfg() };
+        let d = Dominion::with_mode(&cfg, 20, 3, Tuning::default(), Mode::Captains);
+        let blue = d.planets.iter().find(|p| p.owner == BLUE).unwrap().pos;
+        let red = d.planets.iter().find(|p| p.owner == RED).unwrap().pos;
+        assert!(blue.x < red.x && red.x - blue.x > 0.6 * cfg.w as f32, "seed {seed}: blue {blue:?}, red {red:?}");
+    }
+}
