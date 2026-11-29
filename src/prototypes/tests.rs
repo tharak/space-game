@@ -13,6 +13,28 @@ fn world() -> Dominion {
     Dominion::new(&cfg(), 12, 3, Tuning::default())
 }
 
+/// No independents: their planets make nothing and threaten nothing, and
+/// their garrisons are gone, so only the sides are on the map.
+fn no_independents(d: &mut Dominion) {
+    for p in d.planets.iter_mut().filter(|p| p.owner == Owner::Independent) {
+        p.value = 0;
+    }
+    let garrisons: Vec<u32> = d.fleets.iter().filter(|f| f.owner == Owner::Independent).map(|f| f.id).collect();
+    for id in garrisons {
+        d.clear_fleet(id);
+    }
+}
+
+/// The highway neighbour of planet `p` nearest to it.
+fn nearest_neighbour(d: &Dominion, p: usize) -> usize {
+    *d.highways.neighbors[p].iter().min_by(|a, b| d.planets[**a].pos.distance(d.planets[p].pos).total_cmp(&d.planets[**b].pos.distance(d.planets[p].pos))).unwrap()
+}
+
+/// The highway neighbour of planet `p` furthest from it.
+fn farthest_neighbour(d: &Dominion, p: usize) -> usize {
+    *d.highways.neighbors[p].iter().max_by(|a, b| d.planets[**a].pos.distance(d.planets[p].pos).total_cmp(&d.planets[**b].pos.distance(d.planets[p].pos))).unwrap()
+}
+
 /// The map with no production and only these two fleets.
 fn duel(a: (Owner, Vec2, f32, u32), b: (Owner, Vec2, f32, u32)) -> (Dominion, u32, u32) {
     let mut d = world();
@@ -145,11 +167,12 @@ fn planets_build_ships_into_their_garrison() {
 #[test]
 fn a_new_ship_goes_to_the_nearest_captain_with_room() {
     let (mut d, home) = economy();
+    no_independents(&mut d);
     d.tuning.ship_cost = 0.0;
     d.tuning.food_per_phase = 0.0;
     d.tuning.command = 2.0;
-    let near_p = d.highways.neighbors[home][0];
-    let (a, b) = (d.planets[home].pos, d.planets[near_p].pos);
+    let far_p = farthest_neighbour(&d, home);
+    let (a, b) = (d.planets[home].pos, d.planets[far_p].pos);
     // A full captain close by, one with room further away.
     let full = captained(&mut d, BLUE, a + (b - a) * 0.3, 0.0, 3);
     let roomy = captained(&mut d, BLUE, a + (b - a) * 0.7, 0.0, 1);
@@ -380,17 +403,32 @@ fn the_view_zooms_around_the_cursor_and_stays_on_the_map() {
 #[test]
 fn a_moving_fleet_never_rams_an_enemy() {
     let (mut d, _, _) = duel((BLUE, Vec2::ZERO, 0.0, 1), (RED, Vec2::ZERO, 0.0, 1));
+    no_independents(&mut d);
     d.clear_fleets();
-    let (from, to) = long_road(&d);
+    // A road of about the length the map had before the homes moved apart.
+    let (from, to) = d
+        .highways
+        .edges
+        .iter()
+        .map(|&(a, b)| (d.highways.nodes[a], d.highways.nodes[b]))
+        .min_by(|x, y| (x.0.distance(x.1) - 300.0).abs().total_cmp(&(y.0.distance(y.1) - 300.0).abs()))
+        .unwrap();
     let dir = (to - from).normalize();
     let a = captained(&mut d, BLUE, from, dir.to_angle(), 20);
     let b = captained(&mut d, RED, from + dir * 200.0_f32.min(from.distance(to) * 0.6), WEST + dir.to_angle(), 30);
     assert!(d.order_move(a, to));
-    d.step(12.0);
-    let (fa, fb) = (d.fleet(a).unwrap(), d.fleet(b).unwrap());
-    let gap = fa.ship_px.iter().flat_map(|s| fb.ship_px.iter().map(move |t| s.0.distance(t.0))).fold(f32::INFINITY, f32::min);
+    // Run until they meet (a minute at most), checking the gap all the way.
     let stop = d.battle.stop_distance * d.unit();
-    assert!(gap > stop * 0.8, "never closer than the stop distance: {gap} vs {stop}");
+    for _ in 0..120 {
+        d.step(0.5);
+        let (fa, fb) = (d.fleet(a).unwrap(), d.fleet(b).unwrap());
+        let gap = fa.ship_px.iter().flat_map(|s| fb.ship_px.iter().map(move |t| s.0.distance(t.0))).fold(f32::INFINITY, f32::min);
+        assert!(gap > stop * 0.8, "never closer than the stop distance: {gap} vs {stop}");
+        if fa.engaged && fb.engaged {
+            break;
+        }
+    }
+    let (fa, fb) = (d.fleet(a).unwrap(), d.fleet(b).unwrap());
     assert!(fa.engaged && fb.engaged, "and they fight");
 }
 
@@ -580,12 +618,13 @@ fn parts_repair_ships_and_without_them_damaged_ships_break_up() {
 #[test]
 fn a_fleet_in_need_gets_one_convoy_per_kind_that_joins_and_is_used_up() {
     let (mut d, home) = economy();
+    no_independents(&mut d);
     d.tuning.ship_cost = 1e6;
     // Enough for one supply ship of each kind, and no more coming.
     d.tuning.income = 0.0;
     d.planets[home].stock = [10.0; 3];
     let start = d.planets[home].pos;
-    let far = d.highways.neighbors[home][0];
+    let far = farthest_neighbour(&d, home);
     let at = d.planets[home].pos + (d.planets[far].pos - start) * 0.6;
     let id = d.add_fleet(BLUE, at, 0.0, 6, None);
     set_stores(&mut d, id, [1.0, 1.0, 0.0]);
@@ -621,7 +660,7 @@ fn a_fleet_in_need_gets_one_convoy_per_kind_that_joins_and_is_used_up() {
 fn a_convoy_goes_through_enemy_cells() {
     let (mut d, home) = economy();
     d.tuning.food_per_phase = 0.0;
-    let far = d.highways.neighbors[home][0];
+    let far = nearest_neighbour(&d, home);
     let (a, b) = (d.planets[home].pos, d.planets[far].pos);
     let target = d.add_fleet(BLUE, b, 0.0, 6, None);
     // A big Red fleet sits on the road: its cell covers the middle.
@@ -700,7 +739,7 @@ fn ships_without_a_captain_move_or_join_a_captain_nearby() {
     let garrison = d.add_fleet(BLUE, at, 0.0, 6, Some(home));
     assert!(d.controllable_id(garrison));
     // Alone, it moves on its own.
-    let to = d.planets[d.highways.neighbors[home][0]].pos;
+    let to = d.planets[nearest_neighbour(&d, home)].pos;
     assert_eq!(d.form_fleet(&ids(&d, garrison), to), Some(garrison));
     assert!(d.fleet(garrison).unwrap().dest.is_some());
     // With a captain nearby, the captain takes them along.
@@ -903,6 +942,7 @@ fn motherships_start_one_a_side_at_home() {
 #[test]
 fn a_mothership_builds_ships_aboard_from_parts() {
     let mut d = carrier_world();
+    no_independents(&mut d);
     let i = d.motherships.iter().position(|m| m.owner == BLUE).unwrap();
     d.motherships[i].stores[PARTS] = 50.0;
     let before = d.motherships[i].carried;
@@ -1043,7 +1083,7 @@ fn ships_near_a_mothership_board_it() {
     let g = d.add_fleet(BLUE, at + Vec2::new(12.0, 0.0), 0.0, 5, None);
     let mut sel = ids(&d, g);
     sel.push(m.ship);
-    let to = d.planets[d.highways.neighbors[d.planets.iter().position(|p| p.owner == BLUE).unwrap()][0]].pos;
+    let to = d.planets[d.highways.neighbors[d.planets.iter().position(|p| p.owner == BLUE).unwrap()].iter().copied().min_by(|a, b| d.planets[*a].pos.distance(d.planets[0].pos).total_cmp(&d.planets[*b].pos.distance(d.planets[0].pos))).unwrap()].pos;
     d.form_fleet(&sel, to);
     assert!(d.fleet(g).is_none());
     assert_eq!(blue_mother(&d).carried, m.carried + 5);
@@ -1126,3 +1166,4 @@ fn the_home_planets_are_at_opposite_ends_of_the_map() {
         assert!(blue.x < red.x && red.x - blue.x > 0.6 * cfg.w as f32, "seed {seed}: blue {blue:?}, red {red:?}");
     }
 }
+
