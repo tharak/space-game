@@ -2459,16 +2459,31 @@ pub fn render(d: &Dominion, background: &Canvas, view: &View, opts: &DrawOptions
             }
         }
         let at = |x: u32, y: u32| fine[(y * w + x) as usize].unwrap_or_else(|| coarse(x, y));
+        // A border pixel is blended toward the edge colour by how much of it
+        // (4 × 4 sub-samples) lies in another cell, so the lines are smooth
+        // rather than one hard pixel per step.
         for y in 0..h {
             for x in 0..w {
                 let Some(site) = at(x, y) else { continue };
                 let base = c.get(x, y);
                 let mut col = base;
                 if opts.borders {
-                    let right = if x + 1 < w { at(x + 1, y) } else { Some(site) };
-                    let down = if y + 1 < h { at(x, y + 1) } else { Some(site) };
-                    if (right.is_some() && right != Some(site)) || (down.is_some() && down != Some(site)) {
-                        col = CELL_EDGE;
+                    let touches = [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)].iter().any(|&(nx, ny)| {
+                        nx < w && ny < h && at(nx, ny).is_some_and(|other| other != site)
+                    });
+                    if touches {
+                        let mut other = 0;
+                        for sy in 0..4 {
+                            for sx in 0..4 {
+                                let q = Vec2::new(x as f32 + (sx as f32 + 0.5) / 4.0, y as f32 + (sy as f32 + 0.5) / 4.0);
+                                if d.cell_at(view.to_world(q)) != Some(site) {
+                                    other += 1;
+                                }
+                            }
+                        }
+                        // A pixel that only touches the border still gets a share, so the line has no gaps.
+                        let alpha = (0.4 + 2.0 * other as f32 / 16.0).min(1.0);
+                        col = mix(base, CELL_EDGE, alpha);
                     }
                 }
                 c.set(x as i32, y as i32, col);
