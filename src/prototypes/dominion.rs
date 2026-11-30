@@ -43,6 +43,7 @@ use crate::sim::components::{Division, Flagship, Heading, InDivision, Morale, Mo
 pub use crate::sim::formation::Formation;
 use crate::sim::formation::SHIP_DART;
 use crate::voronoi::Vec2;
+use crate::voronoi::delaunay::Delaunay;
 use crate::voronoi::grid::voronoi_grid;
 use crate::voronoi::labs::cell_color;
 use crate::voronoi::raster::{Canvas, Rgb};
@@ -288,7 +289,8 @@ impl Owner {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Planet {
-    pub site: usize,
+    /// Its node in `Dominion::highways` (a Voronoi vertex of the map).
+    pub node: usize,
     pub pos: Vec2,
     /// Size, 1 (small) to 3 (large): build rate, output and population.
     pub value: u32,
@@ -416,11 +418,13 @@ pub struct Dominion {
     pub tuning: Tuning,
     /// The battle tuning the ECS world runs with (from `tuning`).
     pub battle: BattleTuning,
-    /// The relaxed sites planets were picked from.
+    /// The relaxed sites the map's cells are cut from.
     pub sites: Vec<Vec2>,
     pub planets: Vec<Planet>,
-    /// Delaunay edges between planets: the only ways fleets travel.
+    /// The Voronoi edges between the map's vertices: the only ways fleets travel.
     pub highways: Highways,
+    /// The planets each planet's highways lead to next, without passing another planet.
+    pub links: Vec<Vec<usize>>,
     pub fleets: Vec<Fleet>,
     /// The ECS world every ship lives in.
     pub world: World,
@@ -465,6 +469,40 @@ pub struct Dominion {
     face_timer: f32,
 }
 
+/// For each planet, the planets its highways lead to next: a walk over the
+/// highway graph from its node that stops at the first planet it reaches.
+fn planet_links(highways: &Highways, planets: &[Planet]) -> Vec<Vec<usize>> {
+    let mut at = vec![None; highways.nodes.len()];
+    for (i, p) in planets.iter().enumerate() {
+        at[p.node] = Some(i);
+    }
+    planets
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let mut seen = vec![false; highways.nodes.len()];
+            seen[p.node] = true;
+            let mut stack = vec![p.node];
+            let mut out = Vec::new();
+            while let Some(n) = stack.pop() {
+                for &m in &highways.neighbors[n] {
+                    if seen[m] {
+                        continue;
+                    }
+                    seen[m] = true;
+                    match at[m] {
+                        Some(q) if q != i => out.push(q),
+                        Some(_) => {}
+                        None => stack.push(m),
+                    }
+                }
+            }
+            out.sort_unstable();
+            out
+        })
+        .collect()
+}
+
 /// The battle's rules with the prototype's speeds: map fleets cross the map
 /// in seconds, and combat speed shortens the reload.
 pub fn battle_tuning(t: &Tuning) -> BattleTuning {
@@ -483,7 +521,7 @@ pub fn battle_tuning(t: &Tuning) -> BattleTuning {
 }
 
 impl Dominion {
-    /// `planets` of the sites get a planet (inland first, seeded). Blue and
+    /// `planets` of the map's vertices (the cell corners) get a planet (seeded). Blue and
     /// Red each own the planet nearest their edge (size 3, producing all
     /// three kinds) and start with `fleets` fleets of `START_SHIPS` ships on
     /// its highways, each with a full supply ship; every planet starts with
@@ -496,26 +534,30 @@ impl Dominion {
     /// side at home), or with one mothership a side at home.
     pub fn with_mode(cfg: &VoronoiConfig, planets: usize, fleets: usize, tuning: Tuning, mode: Mode) -> Self {
         let sites = cfg.relaxed_sites();
+        // The map's vertices are the planet sites; the cell edges between them are the highways.
         let regions = voronoi_grid(&sites, cfg.w, cfg.h, cfg.metric);
-        let edge = regions.edge_owners();
+        let (mut nodes, mut edges) = Delaunay::build(&sites).voronoi_graph(cfg.w as f32, cfg.h as f32);
+        if nodes.len() < 2 {
+            nodes = sites.clone();
+            edges.clear();
+        }
         let mut rng = ParkMiller::new(cfg.seed as i64 + 11);
-        let mut order: Vec<usize> = (0..sites.len()).collect();
+        let mut order: Vec<usize> = (0..nodes.len()).collect();
         for i in (1..order.len()).rev() {
             let j = (rng.next_float() * (i + 1) as f32) as usize;
             order.swap(i, j.min(i));
         }
-        order.sort_by_key(|i| edge.contains(&(*i as u32)));
-        // The home planets: the sites furthest left and right, so the two sides
+        // The home planets: the vertices furthest left and right, so the two sides
         // start at opposite ends of the map (they are the first planets).
-        if sites.len() >= 2 {
-            let west = (0..sites.len()).min_by(|a, b| sites[*a].x.total_cmp(&sites[*b].x)).unwrap();
-            let east = (0..sites.len()).filter(|i| *i != west).max_by(|a, b| sites[*a].x.total_cmp(&sites[*b].x)).unwrap();
+        if nodes.len() >= 2 {
+            let west = (0..nodes.len()).min_by(|a, b| nodes[*a].x.total_cmp(&nodes[*b].x)).unwrap();
+            let east = (0..nodes.len()).filter(|i| *i != west).max_by(|a, b| nodes[*a].x.total_cmp(&nodes[*b].x)).unwrap();
             order.retain(|i| *i != west && *i != east);
             order.insert(0, west);
             order.insert(1, east);
         }
         let mut list: Vec<Planet> = Vec::new();
-        for &site in order.iter().take(planets.max(2).min(sites.len())) {
+        for &node in order.iter().take(planets.max(2).min(nodes.len())) {
             let roll = rng.next_float();
             let value = if roll < 0.2 {
                 3
@@ -526,8 +568,8 @@ impl Dominion {
             };
             let produces = std::array::from_fn(|_| ((rng.next_float() * 3.0) as usize).min(2));
             list.push(Planet {
-                site,
-                pos: sites[site],
+                node,
+                pos: nodes[node],
                 value,
                 produces,
                 stock: [PLANET_STOCK; 3],
@@ -544,7 +586,8 @@ impl Dominion {
             });
         }
         let list_len = list.len();
-        let highways = Highways::new(&list.iter().map(|p| p.pos).collect::<Vec<_>>());
+        let highways = Highways::from_graph(nodes, &edges);
+        let links = planet_links(&highways, &list);
         let battle = battle_tuning(&tuning);
         let unit = UNIT * map_scale(cfg);
         let bounds = Rect::new(0.0, 0.0, cfg.w as f32 / unit, cfg.h as f32 / unit);
@@ -557,6 +600,7 @@ impl Dominion {
             sites,
             planets: list,
             highways,
+            links,
             fleets: Vec::new(),
             world,
             shots: Vec::new(),
@@ -611,12 +655,13 @@ impl Dominion {
             let n = fleets.clamp(1, MAX_FLEETS_PER_SIDE);
             // Lone flagships at the home planet, a little way out along its
             // highways (round the roads again if there are more of them).
-            let mut roads: Vec<usize> = d.highways.neighbors[home].clone();
+            let node = d.planets[home].node;
+            let mut roads: Vec<usize> = d.highways.neighbors[node].clone();
             if roads.is_empty() {
-                roads.push(home);
+                roads.push(node);
             }
             for k in 0..n {
-                let to = d.planets[roads[k % roads.len()]].pos;
+                let to = d.highways.nodes[roads[k % roads.len()]];
                 let dir = (to - at).normalize_or_zero();
                 let out = (12.0 + 5.0 * (k / roads.len()) as f32) * scale;
                 let pos = at + dir * out.min(at.distance(to) * 0.5);

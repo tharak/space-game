@@ -22,12 +22,31 @@ pub struct Spot {
 }
 
 impl Highways {
+    /// Highways between `points` along their Delaunay triangulation.
     pub fn new(points: &[Vec2]) -> Self {
-        let mut neighbors = if points.len() >= 3 { Delaunay::build(points).neighbors } else { vec![Vec::new(); points.len()] };
+        let neighbors = if points.len() >= 3 { Delaunay::build(points).neighbors } else { vec![Vec::new(); points.len()] };
+        Self::from_neighbors(points.to_vec(), neighbors)
+    }
+
+    /// Highways along the given edges between `nodes` (node indices).
+    pub fn from_graph(nodes: Vec<Vec2>, edges: &[(usize, usize)]) -> Self {
+        let mut neighbors = vec![Vec::new(); nodes.len()];
+        for &(a, b) in edges {
+            neighbors[a].push(b);
+            neighbors[b].push(a);
+        }
+        for n in &mut neighbors {
+            n.sort_unstable();
+            n.dedup();
+        }
+        Self::from_neighbors(nodes, neighbors)
+    }
+
+    fn from_neighbors(nodes: Vec<Vec2>, mut neighbors: Vec<Vec<usize>>) -> Self {
         // Too few or collinear points give no triangles: chain them by x.
-        if neighbors.iter().all(Vec::is_empty) && points.len() >= 2 {
-            let mut order: Vec<usize> = (0..points.len()).collect();
-            order.sort_by(|a, b| points[*a].x.total_cmp(&points[*b].x).then(points[*a].y.total_cmp(&points[*b].y)));
+        if neighbors.iter().all(Vec::is_empty) && nodes.len() >= 2 {
+            let mut order: Vec<usize> = (0..nodes.len()).collect();
+            order.sort_by(|a, b| nodes[*a].x.total_cmp(&nodes[*b].x).then(nodes[*a].y.total_cmp(&nodes[*b].y)));
             for w in order.windows(2) {
                 neighbors[w[0]].push(w[1]);
                 neighbors[w[1]].push(w[0]);
@@ -41,7 +60,7 @@ impl Highways {
                 }
             }
         }
-        Self { nodes: points.to_vec(), neighbors, edges }
+        Self { nodes, neighbors, edges }
     }
 
     /// The nearest point on any highway.

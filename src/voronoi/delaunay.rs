@@ -13,6 +13,8 @@ pub struct Delaunay {
     /// Site indices, three per triangle.
     pub triangles: Vec<usize>,
     pub neighbors: Vec<Vec<usize>>,
+    /// The twin half-edge of each half-edge (`usize::MAX` on the hull).
+    pub halfedges: Vec<usize>,
 }
 
 impl Delaunay {
@@ -29,7 +31,35 @@ impl Delaunay {
             n.sort_unstable();
             n.dedup();
         }
-        Self { points: sites.to_vec(), triangles: t.triangles, neighbors }
+        Self { points: sites.to_vec(), triangles: t.triangles, neighbors, halfedges: t.halfedges }
+    }
+
+    /// The Voronoi diagram's vertices (each triangle's circumcentre) that lie
+    /// inside `[0, w] × [0, h]`, and the Voronoi edges between them (each
+    /// pair of triangles sharing a Delaunay edge, both ends inside the map).
+    pub fn voronoi_graph(&self, w: f32, h: f32) -> (Vec<Vec2>, Vec<(usize, usize)>) {
+        let mut node_of = vec![None; self.triangle_count()];
+        let mut nodes = Vec::new();
+        for (t, slot) in node_of.iter_mut().enumerate() {
+            if let Some((c, _)) = self.circumcircle(t) {
+                if (0.0..=w).contains(&c.x) && (0.0..=h).contains(&c.y) {
+                    *slot = Some(nodes.len());
+                    nodes.push(c);
+                }
+            }
+        }
+        let mut edges = Vec::new();
+        for (e, &twin) in self.halfedges.iter().enumerate() {
+            if twin == usize::MAX || twin < e {
+                continue;
+            }
+            if let (Some(a), Some(b)) = (node_of[e / 3], node_of[twin / 3]) {
+                if a != b {
+                    edges.push((a.min(b), a.max(b)));
+                }
+            }
+        }
+        (nodes, edges)
     }
 
     pub fn triangle_count(&self) -> usize {

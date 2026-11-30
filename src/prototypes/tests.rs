@@ -27,12 +27,12 @@ fn no_independents(d: &mut Dominion) {
 
 /// The highway neighbour of planet `p` nearest to it.
 fn nearest_neighbour(d: &Dominion, p: usize) -> usize {
-    *d.highways.neighbors[p].iter().min_by(|a, b| d.planets[**a].pos.distance(d.planets[p].pos).total_cmp(&d.planets[**b].pos.distance(d.planets[p].pos))).unwrap()
+    *d.links[p].iter().min_by(|a, b| d.planets[**a].pos.distance(d.planets[p].pos).total_cmp(&d.planets[**b].pos.distance(d.planets[p].pos))).unwrap()
 }
 
 /// The highway neighbour of planet `p` furthest from it.
 fn farthest_neighbour(d: &Dominion, p: usize) -> usize {
-    *d.highways.neighbors[p].iter().max_by(|a, b| d.planets[**a].pos.distance(d.planets[p].pos).total_cmp(&d.planets[**b].pos.distance(d.planets[p].pos))).unwrap()
+    *d.links[p].iter().max_by(|a, b| d.planets[**a].pos.distance(d.planets[p].pos).total_cmp(&d.planets[**b].pos.distance(d.planets[p].pos))).unwrap()
 }
 
 /// The map with no production and only these two fleets.
@@ -247,10 +247,10 @@ fn fleets_only_travel_on_highways() {
     assert!(d.order_move(a, goal));
     let end = d.highways.snap(goal).unwrap().point;
     assert_eq!(d.fleet(a).unwrap().dest, Some(end));
-    // Every waypoint after the first is a planet or the end.
+    // Every waypoint after the first is a highway junction or the end.
     let route = d.fleet(a).unwrap().route.clone();
     for w in &route[..route.len() - 1] {
-        assert!(d.planets.iter().any(|p| p.pos.distance(*w) < 0.01), "{w:?}");
+        assert!(d.highways.nodes.iter().any(|n| n.distance(*w) < 0.01), "{w:?}");
     }
     for _ in 0..200 {
         d.step(0.5);
@@ -733,7 +733,7 @@ fn captains_travel_apart_and_never_merge() {
     d.tuning.food_per_phase = 0.0;
     d.tuning.secs_per_ship = 1e6;
     let home = d.planets.iter().position(|p| p.owner == BLUE).unwrap();
-    let ns = d.highways.neighbors[home].clone();
+    let ns = d.links[home].clone();
     let (p1, p2) = (d.planets[ns[0]].pos, d.planets[ns[1]].pos);
     let a = captained(&mut d, BLUE, p1, 0.0, 12);
     let b = captained(&mut d, BLUE, p2, 0.0, 5);
@@ -1100,7 +1100,7 @@ fn ships_near_a_mothership_board_it() {
     let g = d.add_fleet(BLUE, at + Vec2::new(12.0, 0.0), 0.0, 5, None);
     let mut sel = ids(&d, g);
     sel.push(m.ship);
-    let to = d.planets[d.highways.neighbors[d.planets.iter().position(|p| p.owner == BLUE).unwrap()].iter().copied().min_by(|a, b| d.planets[*a].pos.distance(d.planets[0].pos).total_cmp(&d.planets[*b].pos.distance(d.planets[0].pos))).unwrap()].pos;
+    let to = d.planets[d.links[d.planets.iter().position(|p| p.owner == BLUE).unwrap()].iter().copied().min_by(|a, b| d.planets[*a].pos.distance(d.planets[0].pos).total_cmp(&d.planets[*b].pos.distance(d.planets[0].pos))).unwrap()].pos;
     d.form_fleet(&sel, to);
     assert!(d.fleet(g).is_none());
     assert_eq!(blue_mother(&d).carried, m.carried + 5);
