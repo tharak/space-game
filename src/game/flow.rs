@@ -23,6 +23,8 @@ pub enum Phase {
     Ecs,
     /// The hex board prototype page.
     Board,
+    /// The page of prototypes 02 and 03.
+    Motherships,
     /// The fleet battle and campaign menu.
     Menu,
     Battle,
@@ -65,6 +67,8 @@ pub enum AppRequest {
     EcsPage,
     /// The hex board page.
     BoardPage,
+    /// The page of prototypes 02 and 03.
+    MothershipsPage,
     Menu,
     NewCampaign,
     ContinueCampaign,
@@ -117,6 +121,7 @@ pub fn apply_requests(world: &mut World) {
             AppRequest::LabsPage => *world.resource_mut::<Phase>() = Phase::Labs,
             AppRequest::EcsPage => *world.resource_mut::<Phase>() = Phase::Ecs,
             AppRequest::BoardPage => *world.resource_mut::<Phase>() = Phase::Board,
+            AppRequest::MothershipsPage => *world.resource_mut::<Phase>() = Phase::Motherships,
             AppRequest::Menu => {
                 *world.resource_mut::<Phase>() = Phase::Menu;
                 world.resource_mut::<super::ui::SaveExists>().0 = crate::campaign::save::load().is_some();

@@ -57,7 +57,7 @@ The start page's prototype, in real time (Pause, 1×, 2×, 4×). Code: `src/prot
 
 ## prototype02 — Motherships
 
-The second card on the start page: the same map, supply and planets as prototype01, but each side has one mothership and no captains. Code: `src/prototypes/mothership.rs` (`Mode::Motherships`).
+The **Prototypes 02 & 03 →** button on the start page opens its own page. This card is there: the same map, supply and planets as prototype01, but each side has one mothership and no captains. Code: `src/prototypes/mothership.rs` (`Mode::Motherships`).
 
 - **Carrier:** the mothership is a big round hull with its ships aboard written on it. It isn't a Voronoi site, never fires, and moves along the highways like any fleet.
   - Its ships stay inside until a hostile fleet or planet (enemy or independent) comes within 3 gun ranges. Then they launch, one a second times the share of its people at work, into its wing: a normal fleet that fights and captures but takes no orders.
@@ -72,6 +72,10 @@ The second card on the start page: the same map, supply and planets as prototype
 - **The view:** click the mothership and a panel shows its hull, people (a pie of workers, rebels and the brig, plus the people themselves), morale and unrest, ships aboard and out, crew, stores and building. It sits in the corner away from the mothership.
 - No sliders: crew per ship, launch rate, build time aboard, start people and the hardship values are constants in `Tuning::default()` (`src/prototypes/dominion.rs`), tuned in the code.
 - `cargo run --release --example prototype01_dump -- <dir> 20 3 motherships` writes frames with Blue's view open.
+
+## prototype03 — Escort
+
+On the same page as prototype02. The same map, with the player's flagship and three ships beside Blue's home planet. Only the flagship is the player's: **WASD** steers it. **1** grows a search circle from the flagship; the nearest free ship it reaches starts following (the circle stops at 200 px if it reaches none). **2** stops the most damaged follower following. **3** moves the followers on to the next formation. Followers keep in a group behind the flagship. Code: `src/prototypes/escort.rs`, keys in `src/game/lab_ui.rs` (`escort_keys`).
 
 Tests: `cargo test prototypes`. `cargo run --release --example prototype01_dump -- <dir>` plays three minutes and writes frames, a 4× close-up of each, and render timings.
 

@@ -1154,3 +1154,102 @@ fn planet_spots_skip_the_vertices_next_to_a_planet() {
     assert!(spots.len() <= 13, "{spots:?}");
 }
 
+
+mod escort_tests {
+    use super::super::escort::{Escort, PULSE_RANGE};
+    use super::*;
+
+    fn start() -> (Dominion, Escort) {
+        let mut d = Dominion::with_mode(&cfg(), 20, 0, Tuning::default(), Mode::Motherships);
+        let es = Escort::start(&mut d).expect("the player starts beside its home planet");
+        (d, es)
+    }
+
+    /// Runs the search circle until it stops, a second at most.
+    fn pulse_out(d: &Dominion, es: &mut Escort) {
+        for _ in 0..100 {
+            if es.pulse.is_none() {
+                break;
+            }
+            es.pulse_tick(d, 0.1);
+        }
+    }
+
+    #[test]
+    fn the_player_starts_with_a_flagship_and_three_ships() {
+        let (d, es) = start();
+        assert_eq!(es.ships.len(), 3);
+        assert!(es.followers.is_empty());
+        let flag = d.fleet(es.flagship).unwrap();
+        assert_eq!(flag.ships, 1);
+        assert!(flag.captain.is_some(), "the flagship has a captain");
+        assert!(es.ships.iter().all(|id| d.fleet(*id).unwrap().ships == 1));
+    }
+
+    #[test]
+    fn key_one_attaches_the_nearest_ship_the_circle_reaches() {
+        let (d, mut es) = start();
+        es.start_pulse();
+        assert!(es.pulse.is_some());
+        pulse_out(&d, &mut es);
+        assert_eq!(es.followers.len(), 1, "one ship joins");
+        assert!(es.pulse.is_none(), "the circle stops at the ship");
+        assert!(es.ships.contains(&es.followers[0]));
+    }
+
+    #[test]
+    fn the_circle_stops_at_its_range_when_no_ship_is_reached() {
+        let (mut d, mut es) = start();
+        // The only free ship is out of the circle's reach.
+        let flag = d.fleet(es.flagship).unwrap().pos;
+        let far = d.add_fleet(Owner::Side(0), flag + Vec2::new(PULSE_RANGE * 3.0, 0.0), 0.0, 1, None);
+        es.ships = vec![far];
+        es.start_pulse();
+        pulse_out(&d, &mut es);
+        assert!(es.followers.is_empty());
+        assert!(es.pulse.is_none(), "the circle stops at its range");
+    }
+
+    #[test]
+    fn key_two_drops_the_most_damaged_follower() {
+        let (mut d, mut es) = start();
+        for _ in 0..2 {
+            es.start_pulse();
+            pulse_out(&d, &mut es);
+        }
+        assert_eq!(es.followers.len(), 2);
+        let hurt = es.followers[1];
+        let ship = d.fleet(hurt).unwrap().ship_ids[0];
+        d.world.get_mut::<crate::sim::components::Ship>(ship).unwrap().hull = 0.1;
+        es.drop_most_damaged(&d);
+        assert_eq!(es.followers.len(), 1);
+        assert!(!es.followers.contains(&hurt), "the damaged ship stopped following");
+    }
+
+    #[test]
+    fn key_three_moves_the_followers_on_to_the_next_formation() {
+        let (mut d, mut es) = start();
+        es.start_pulse();
+        pulse_out(&d, &mut es);
+        let f = es.followers[0];
+        es.cycle_formation(&mut d);
+        assert_eq!(d.fleet(f).unwrap().formation, Formation::PLAYER[1]);
+    }
+
+    #[test]
+    fn followers_keep_up_with_a_moving_flagship() {
+        let (mut d, mut es) = start();
+        es.start_pulse();
+        pulse_out(&d, &mut es);
+        es.dir = Vec2::new(1.0, 0.0);
+        for _ in 0..200 {
+            es.steer(&mut d);
+            es.follow(&mut d);
+            d.step(0.1);
+        }
+        let flag = d.fleet(es.flagship).unwrap().pos;
+        let follower = d.fleet(es.followers[0]).unwrap().pos;
+        assert!(flag.distance(follower) < 150.0, "{} px behind", flag.distance(follower));
+    }
+}
+

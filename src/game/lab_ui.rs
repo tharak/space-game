@@ -13,6 +13,7 @@ use bevy::ui::RelativeCursorPosition;
 use super::flow::{AppRequest, Phase};
 use super::theme::*;
 use super::ui::{BtnKind, BtnLabel, Enabled, Selected, button_for, card_title, choice_row, panel, row, text};
+use crate::prototypes::escort::Escort;
 use crate::prototypes::dominion::{self, DrawOptions, Dominion, Formation, MAX_FLEETS_PER_SIDE, MAX_SHIPS, MIN_SHIPS, Mode, Tuning, VIEW_H, VIEW_W, View};
 use crate::voronoi::Vec2 as MapVec;
 use crate::voronoi::labs::{FACTIONS, LabId, LabState, render, site_at, status, zoom_inset};
@@ -81,6 +82,8 @@ struct Proto {
     /// Seconds since the camera last moved (coarse background until it settles).
     camera_still: f32,
     last_camera: View,
+    /// prototype03's flagship and ships (None on the other maps).
+    escort: Option<Escort>,
 }
 
 impl Proto {
@@ -89,6 +92,9 @@ impl Proto {
         self.d = Dominion::with_mode(&proto_cfg(cfg, self.size), self.planets, self.fleets, self.d.tuning, self.mode);
         self.selected.clear();
         self.camera = View::fit(&self.d.cfg, VIEW_W, VIEW_H);
+        if self.escort.is_some() {
+            self.escort = Escort::start(&mut self.d);
+        }
     }
 }
 
@@ -115,6 +121,8 @@ pub enum LabAction {
     /// To the ECS systems page.
     OpenEcs,
     OpenBoard,
+    /// To prototypes 02 and 03.
+    OpenMotherships,
     /// prototype01 map size.
     ProtoSize(u32, u32),
     /// To the fleet battle and campaign menu.
@@ -282,6 +290,10 @@ pub struct StartPage;
 #[derive(Component)]
 pub struct LabsPage;
 
+/// The page of prototypes 02 and 03.
+#[derive(Component)]
+pub struct MotherPage;
+
 /// Map sizes offered for the prototype.
 const PROTO_SIZES: [(u32, u32); 4] = [(720, 400), (1080, 600), (1440, 800), (1920, 1080)];
 
@@ -442,7 +454,8 @@ pub fn setup_labs(mut commands: Commands, mut images: ResMut<Assets<Image>>, cfg
     let mut picture = blank_image(&VoronoiConfig { w: VIEW_W, h: VIEW_H, ..pcfg });
     picture.sampler = ImageSampler::linear();
     let proto_image = images.add(picture.clone());
-    let carrier_image = images.add(picture);
+    let carrier_image = images.add(picture.clone());
+    let escort_image = images.add(picture);
     let fleets = 3;
     // prototype02 starts with the same planets as prototype01: one mothership a side.
     let make = |mode: Mode, image: Handle<Image>, planets: usize| Proto {
@@ -465,8 +478,11 @@ pub fn setup_labs(mut commands: Commands, mut images: ResMut<Assets<Image>>, cfg
         pan_from: None,
         camera_still: 0.0,
         last_camera: View::fit(&pcfg, VIEW_W, VIEW_H),
+        escort: None,
     };
-    let protos = vec![make(Mode::Captains, proto_image.clone(), 20), make(Mode::Motherships, carrier_image.clone(), 20)];
+    let mut escort = make(Mode::Motherships, escort_image.clone(), 20);
+    escort.escort = Escort::start(&mut escort.d);
+    let protos = vec![make(Mode::Captains, proto_image.clone(), 20), make(Mode::Motherships, carrier_image.clone(), 20), escort];
     commands.insert_resource(Labs {
         state: LabState::new(&cfg.0),
         protos,
@@ -486,11 +502,21 @@ pub fn setup_labs(mut commands: Commands, mut images: ResMut<Assets<Image>>, cfg
                 button_for(r, "Voronoi labs →", LabAction::OpenLabs, BtnKind::Normal);
                 button_for(r, "ECS systems →", LabAction::OpenEcs, BtnKind::Normal);
                 button_for(r, "Hex board →", LabAction::OpenBoard, BtnKind::Normal);
+                button_for(r, "Prototypes 02 & 03 →", LabAction::OpenMotherships, BtnKind::Normal);
                 button_for(r, "Fleet battle & campaign →", LabAction::Game, BtnKind::Primary);
             });
             c.spawn((text("Prototypes built on the Voronoi toolkit.", 14.0, DIM), Node { margin: UiRect::bottom(Val::Px(10.0)), ..default() }));
             config_card(c, "Shared by the prototypes and the labs.");
-            section_heading(c, "Prototypes");
+        });
+    });
+
+    // --- Prototypes 02 & 03: their own tab, each map with its card ---
+    commands.spawn((MotherPage, page_root(), BackgroundColor(BG), ScrollPosition::default(), GlobalZIndex(10))).with_children(|m| {
+        m.spawn(page_column(1500.0)).with_children(|c| {
+            c.spawn(Node { align_items: AlignItems::Center, column_gap: Val::Px(16.0), ..row() }).with_children(|r| {
+                button_for(r, "← Home", LabAction::Back, BtnKind::Normal);
+                r.spawn(text("Prototypes 02 & 03", 24.0, TEXT));
+            });
             c.spawn(panel()).with_children(|p| {
                 card_title(
                     p,
@@ -510,6 +536,29 @@ pub fn setup_labs(mut commands: Commands, mut images: ResMut<Assets<Image>>, cfg
                 p.spawn((
                     PrototypeImage(1),
                     ImageNode::new(carrier_image),
+                    RelativeCursorPosition::default(),
+                    Node {
+                        width: Val::Percent(100.0),
+                        aspect_ratio: Some(VIEW_W as f32 / VIEW_H as f32),
+                        flex_shrink: 0.0,
+                        ..default()
+                    },
+                ));
+            });
+            c.spawn(panel()).with_children(|p| {
+                card_title(
+                    p,
+                    "prototype03 — Escort",
+                    "The player's flagship and three ships on the prototype02 map. Only the flagship is the player's: WASD steers it. \
+                     Key 1 grows a search circle from the flagship; the nearest free ship it reaches starts following. Key 2 \
+                     stops the most damaged follower following. Key 3 moves the followers on to the next formation. Anything within \
+                     reach fights as usual.",
+                );
+                p.spawn(row()).with_children(|r| proto_buttons(r, 2));
+                p.spawn((LabText::Proto(2), text("", 13.0, GREEN)));
+                p.spawn((
+                    PrototypeImage(2),
+                    ImageNode::new(escort_image.clone()),
                     RelativeCursorPosition::default(),
                     Node {
                         width: Val::Percent(100.0),
@@ -622,10 +671,6 @@ fn config_card(c: &mut ChildSpawnerCommands, note: &str) {
     });
 }
 
-fn section_heading(c: &mut ChildSpawnerCommands, title: &str) {
-    c.spawn((text(title, 18.0, TEXT), Node { margin: UiRect::new(Val::Px(0.0), Val::Px(0.0), Val::Px(10.0), Val::Px(6.0)), ..default() }));
-}
-
 fn metric_row(p: &mut ChildSpawnerCommands) {
     let metrics: Vec<(String, LabAction)> = Metric::ALL.iter().map(|m| (m.name().to_string(), LabAction::Metric(*m))).collect();
     choice_row(p, "Distance metric", &metrics);
@@ -711,6 +756,10 @@ fn on_labs(phase: &Phase) -> bool {
     *phase == Phase::Labs
 }
 
+fn on_motherships(phase: &Phase) -> bool {
+    *phase == Phase::Motherships
+}
+
 pub fn handle_lab_buttons(
     buttons: Query<(&Interaction, &LabAction, &Enabled), Changed<Interaction>>,
     mut cfg: ResMut<LabsConfig>,
@@ -736,6 +785,9 @@ pub fn handle_lab_buttons(
             }
             LabAction::OpenBoard => {
                 requests.write(AppRequest::BoardPage);
+            }
+            LabAction::OpenMotherships => {
+                requests.write(AppRequest::MothershipsPage);
             }
             LabAction::ProtoSize(w, h) => {
                   for proto in &mut labs.protos {
@@ -971,10 +1023,10 @@ pub fn handle_lab_buttons(
                 bevy::input::mouse::MouseScrollUnit::Pixel => ev.y / 40.0,
             })
             .sum();
-        let started = on_start(&phase);
+        let live = on_motherships(&phase);
         for (i, proto) in labs.protos.iter_mut().enumerate() {
             let cursor = images.iter().find(|(_, img)| img.0 == i).map(|(c, _)| c);
-            pointer_one(proto, cursor, &mouse, &keys, notches, started);
+            pointer_one(proto, cursor, &mouse, &keys, notches, live && i > 0);
         }
     }
 
@@ -997,7 +1049,7 @@ pub fn handle_lab_buttons(
         proto.selected.retain(|e| d.fleet_of_ship(*e).is_some());
         // Keys 1–6 set the wholly selected fleets' formation.
         const KEYS: [KeyCode; 6] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6];
-        if let Some(k) = KEYS.iter().position(|k| keys.just_pressed(*k)) {
+        if let Some(k) = KEYS.iter().position(|k| keys.just_pressed(*k)).filter(|_| proto.escort.is_none()) {
             for id in proto.d.whole_fleets(&proto.selected) {
                 proto.d.set_formation(id, Formation::PLAYER[k]);
             }
@@ -1042,6 +1094,10 @@ pub fn handle_lab_buttons(
             } else {
                 proto.pan_from = None;
             }
+        }
+        // prototype03 is steered from the keys: no box or fleet selection there.
+        if proto.escort.is_some() {
+            return;
         }
         let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
         // Left: press, then a click selects one fleet or a drag selects a box.
@@ -1095,14 +1151,53 @@ pub fn handle_lab_buttons(
 
     /// Runs prototype01 in real time while the start page is open.
     pub fn step_proto(time: Res<Time>, phase: Res<Phase>, mut labs: ResMut<Labs>) {
-        if !on_start(&phase) {
+        if !on_motherships(&phase) {
             return;
         }
         for proto in labs.protos.iter_mut().skip(1) {
             if !proto.paused {
                 let dt = time.delta_secs().min(0.1) * proto.speed as f32;
+                if let Some(es) = proto.escort.as_mut() {
+                    es.pulse_tick(&proto.d, dt);
+                    es.steer(&mut proto.d);
+                    es.follow(&mut proto.d);
+                }
                 proto.d.step(dt);
             }
+        }
+    }
+
+    /// prototype03's keys: WASD steers the flagship; 1 starts the search
+    /// circle, 2 drops the most damaged follower, 3 changes formation.
+    pub fn escort_keys(keys: Res<ButtonInput<KeyCode>>, phase: Res<Phase>, mut labs: ResMut<Labs>) {
+        if !on_motherships(&phase) {
+            return;
+        }
+        let Some(proto) = labs.protos.get_mut(2) else { return };
+        let Proto { d, escort, .. } = proto;
+        let Some(es) = escort.as_mut() else { return };
+        let mut v = MapVec::ZERO;
+        if keys.pressed(KeyCode::KeyW) {
+            v.y -= 1.0;
+        }
+        if keys.pressed(KeyCode::KeyS) {
+            v.y += 1.0;
+        }
+        if keys.pressed(KeyCode::KeyA) {
+            v.x -= 1.0;
+        }
+        if keys.pressed(KeyCode::KeyD) {
+            v.x += 1.0;
+        }
+        es.dir = v.normalize_or_zero();
+        if keys.just_pressed(KeyCode::Digit1) {
+            es.start_pulse();
+        }
+        if keys.just_pressed(KeyCode::Digit2) {
+            es.drop_most_damaged(d);
+        }
+        if keys.just_pressed(KeyCode::Digit3) {
+            es.cycle_formation(d);
         }
     }
 
@@ -1145,8 +1240,8 @@ pub fn handle_lab_buttons(
         mut images: ResMut<Assets<Image>>,
     ) {
         let labs = &mut *labs;
-        // prototype01, on the start page only, at most ~25 frames a second.
-        if on_start(&phase) {
+        // prototypes 02 and 03, on their page only, at most ~25 frames a second.
+        if on_motherships(&phase) {
           for proto in labs.protos.iter_mut().skip(1) {
             proto.since_render += time.delta_secs();
             if proto.camera != proto.last_camera {
@@ -1160,12 +1255,13 @@ pub fn handle_lab_buttons(
             let marquee = proto.drag.filter(|d| d.2).map(|d| (d.0, d.1));
             let opts = DrawOptions { borders: proto.borders, planets: true, fleets: true, selected: proto.selected.clone(), marquee, step: 3, planet: proto.selected_planet };
             let key = format!(
-                "{}|{:?}|{:?}|{bg_step}|{:?}|{:?}",
+                "{}|{:?}|{:?}|{bg_step}|{:?}|{:?}|{:?}",
                 proto.d.time,
                 opts,
                 proto.camera,
                 proto.d.tuning,
-                proto.d.fleets.iter().map(|f| (f.id, f.pos, f.facing, f.ships, f.formation, f.dest)).collect::<Vec<_>>()
+                proto.d.fleets.iter().map(|f| (f.id, f.pos, f.facing, f.ships, f.formation, f.dest)).collect::<Vec<_>>(),
+                proto.escort.as_ref().map(|e| (e.pulse, e.followers.clone(), e.dir))
             );
             if key != proto.view.key && proto.since_render >= 0.04 {
                 let bg_key = format!("{}|{:?}|{bg_step}", proto.d.background_key(), proto.camera);
@@ -1173,7 +1269,11 @@ pub fn handle_lab_buttons(
                     proto.background = Some(dominion::render_background(&proto.d, &proto.camera, bg_step));
                     proto.background_key = bg_key;
                 }
-                let rgba = dominion::render(&proto.d, proto.background.as_ref().unwrap(), &proto.camera, &opts).to_rgba();
+                let mut canvas = dominion::render(&proto.d, proto.background.as_ref().unwrap(), &proto.camera, &opts);
+                if let Some(es) = &proto.escort {
+                    es.draw(&proto.d, &mut canvas, &proto.camera);
+                }
+                let rgba = canvas.to_rgba();
                 if let Some(mut img) = images.get_mut(&proto.view.image) {
                     img.data = Some(rgba);
                 }
@@ -1232,11 +1332,12 @@ pub fn update_lab_ui(
     cfg: Res<LabsConfig>,
     labs: Res<Labs>,
     mut texts: Query<(&LabText, &mut Text)>,
-    mut fills: Query<(&SliderFill, &mut Node), (Without<StartPage>, Without<LabsPage>, Without<PrototypeImage>)>,
+    mut fills: Query<(&SliderFill, &mut Node), (Without<StartPage>, Without<LabsPage>, Without<MotherPage>, Without<PrototypeImage>)>,
     mut values: Query<(&SliderValue, &mut Text), Without<LabText>>,
-    mut start: Query<&mut Node, (With<StartPage>, Without<SliderFill>, Without<LabsPage>, Without<PrototypeImage>)>,
-    mut lab_page: Query<&mut Node, (With<LabsPage>, Without<SliderFill>, Without<StartPage>, Without<PrototypeImage>)>,
-    mut proto_image: Query<&mut Node, (With<PrototypeImage>, Without<SliderFill>, Without<StartPage>, Without<LabsPage>)>,
+    mut start: Query<&mut Node, (With<StartPage>, Without<SliderFill>, Without<LabsPage>, Without<MotherPage>, Without<PrototypeImage>)>,
+    mut lab_page: Query<&mut Node, (With<LabsPage>, Without<SliderFill>, Without<StartPage>, Without<MotherPage>, Without<PrototypeImage>)>,
+    mut mother_page: Query<&mut Node, (With<MotherPage>, Without<SliderFill>, Without<StartPage>, Without<LabsPage>, Without<PrototypeImage>)>,
+    mut proto_image: Query<&mut Node, (With<PrototypeImage>, Without<SliderFill>, Without<StartPage>, Without<LabsPage>, Without<MotherPage>)>,
 ) {
     let show = |n: &mut Node, on: bool| {
         let d = if on { Display::Flex } else { Display::None };
@@ -1249,6 +1350,9 @@ pub fn update_lab_ui(
     }
     for mut n in &mut lab_page {
         show(&mut n, on_labs(&phase));
+    }
+    for mut n in &mut mother_page {
+        show(&mut n, on_motherships(&phase));
     }
     // The prototype picture has a fixed shape.
     let aspect = Some(VIEW_W as f32 / VIEW_H as f32);
@@ -1351,8 +1455,9 @@ pub fn scroll_labs(
     mut wheel: MessageReader<bevy::input::mouse::MouseWheel>,
     map: Query<&RelativeCursorPosition, With<PrototypeImage>>,
     phase: Res<Phase>,
-    mut start: Query<&mut ScrollPosition, (With<StartPage>, Without<LabsPage>)>,
-    mut lab_page: Query<&mut ScrollPosition, (With<LabsPage>, Without<StartPage>)>,
+    mut start: Query<&mut ScrollPosition, (With<StartPage>, Without<LabsPage>, Without<MotherPage>)>,
+    mut lab_page: Query<&mut ScrollPosition, (With<LabsPage>, Without<StartPage>, Without<MotherPage>)>,
+    mut mother_page: Query<&mut ScrollPosition, (With<MotherPage>, Without<StartPage>, Without<LabsPage>)>,
 ) {
     let dy: f32 = wheel
         .read()
@@ -1365,13 +1470,15 @@ pub fn scroll_labs(
         return;
     }
     // The wheel zooms the prototype map instead.
-    if on_start(&phase) && map.iter().any(|c| c.cursor_over()) {
+    if (on_start(&phase) || on_motherships(&phase)) && map.iter().any(|c| c.cursor_over()) {
         return;
     }
     let target = if on_start(&phase) {
         start.single_mut().ok()
     } else if on_labs(&phase) {
         lab_page.single_mut().ok()
+    } else if on_motherships(&phase) {
+        mother_page.single_mut().ok()
     } else {
         None
     };
