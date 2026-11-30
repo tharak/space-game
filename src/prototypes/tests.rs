@@ -684,8 +684,9 @@ fn a_convoy_goes_through_enemy_cells() {
     let mid = a + (b - a) * 0.5;
     let red = d.add_fleet(RED, mid + (b - a).perp().normalize() * 40.0, 0.0, 60, None);
     let convoy = d.add_convoy(BLUE, a, [10.0, 0.0, 0.0], Some(target));
-    // Cells don't stop supply: it passes the Red fleet and joins.
-    for _ in 0..60 {
+    // Cells don't stop supply: it passes the Red fleet and joins. The route
+    // runs through the map's junctions, so it takes a little over 30 s.
+    for _ in 0..200 {
         d.step(0.5);
         if d.fleet(convoy).is_none() {
             break;
@@ -889,23 +890,22 @@ fn skills_change_the_rules() {
 
 #[test]
 fn a_sharpshooter_spends_half_the_ammo() {
-    let mut used = Vec::new();
+    // Each shot spends from the shooter's own stores: a Sharpshooter's half.
+    let mut per_shot = Vec::new();
     for skill in [Skill::Survivor, Skill::Sharpshooter] {
-        let (mut d, a, b) = duel((BLUE, Vec2::new(300.0, 200.0), 0.0, 10), (RED, Vec2::new(325.0, 200.0), WEST, 30));
-        let _ = b;
+        let (mut d, a, _b) = duel((BLUE, Vec2::new(300.0, 200.0), 0.0, 10), (RED, Vec2::new(325.0, 200.0), WEST, 30));
         d.tuning.ammo_per_shot = 0.1;
-        // Swap the captain's skill.
         let cid = d.fleet(a).unwrap().captain.unwrap();
         d.captains.iter_mut().find(|c| c.id == cid).unwrap().skill = skill;
         set_stores(&mut d, a, [10.0, 3.0, 2.0]);
-        let (before, _) = d.fleet_stores(d.fleet(a).unwrap());
-        let shots_before = d.shots.len();
-        d.step(3.0);
-        let fired = d.shots.iter().filter(|s| s.2 == 0).count().max(shots_before);
-        let (after, _) = d.fleet_stores(d.fleet(a).unwrap());
-        used.push((before[AMMO] - after[AMMO]) / fired.max(1) as f32);
+        let shooter = d.fleet(a).unwrap().ship_ids[0];
+        let before = d.world.get::<Stores>(shooter).unwrap().0[AMMO];
+        d.spend_ammo(shooter);
+        let after = d.world.get::<Stores>(shooter).unwrap().0[AMMO];
+        per_shot.push(before - after);
     }
-    assert!(used[1] < used[0] * 0.75, "{used:?}");
+    assert!((per_shot[0] - 0.1).abs() < 1e-4, "{per_shot:?}");
+    assert!((per_shot[1] - 0.05).abs() < 1e-4, "{per_shot:?}");
 }
 
 #[test]

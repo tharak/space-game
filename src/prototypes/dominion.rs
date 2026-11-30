@@ -1430,7 +1430,7 @@ impl Dominion {
     /// The shooter spends a round (a Sharpshooter's ships half). A
     /// flagship reloads `flagship_ships` times as fast, and a Gunner's
     /// ships 25% faster.
-    fn spend_ammo(&mut self, shooter: Entity) {
+    pub(crate) fn spend_ammo(&mut self, shooter: Entity) {
         let skill = self
             .world
             .get::<InDivision>(shooter)
