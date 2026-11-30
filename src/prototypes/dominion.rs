@@ -14,7 +14,8 @@
 //!
 //! Supply: three resources, ammo, food and parts, with no global purse.
 //! Each point of a planet's size produces one kind (its icons) into the
-//! planet's stock, at income × tax. Ships carry their own stores, split
+//! planet's stock, at income × tax, extracted from the planet's reserve (a
+//! finite amount in the ground that runs out). Ships carry their own stores, split
 //! evenly within a fleet: no ammo, no shooting; no food, ships desert;
 //! damaged ships without parts may break up; every shortage shakes morale.
 //! Fleets at a friendly planet draw from its stock; elsewhere supply ships
@@ -83,6 +84,9 @@ pub const MAX_PLANET_SIZE: u32 = 3;
 /// Each kind a planet starts with: home planets, then the rest.
 pub const HOME_STOCK: f32 = 30.0;
 pub const PLANET_STOCK: f32 = 10.0;
+/// What a planet holds in the ground per point of its size. Its people
+/// extract it as they produce; a planet with none left produces nothing.
+pub const RESERVE_PER_SIZE: f32 = 400.0;
 /// A fleet needs a kind when its ships hold less than this share of capacity.
 pub const NEED_SHARE: f32 = 0.5;
 /// Seconds between convoy re-routes.
@@ -292,6 +296,9 @@ pub struct Planet {
     pub produces: [usize; 3],
     /// Resources on hand.
     pub stock: Stock,
+    /// Resources the people can still extract from the ground (starts at
+    /// `RESERVE_PER_SIZE` a point of size).
+    pub reserve: f32,
     pub owner: Owner,
     /// Progress toward the next ship, 0..1.
     pub build: f32,
@@ -524,6 +531,7 @@ impl Dominion {
                 value,
                 produces,
                 stock: [PLANET_STOCK; 3],
+                reserve: RESERVE_PER_SIZE * value as f32,
                 owner: Owner::Independent,
                 build: 0.0,
                 hold: None,
@@ -593,6 +601,7 @@ impl Dominion {
             p.value = MAX_PLANET_SIZE;
             p.produces = [AMMO, FOOD, PARTS];
             p.stock = [HOME_STOCK; 3];
+            p.reserve = RESERVE_PER_SIZE * p.value as f32;
             let at = p.pos;
             if mode == Mode::Motherships {
                 let carried = d.tuning.start_population as u32 / d.tuning.crew_per_ship.max(1.0) as u32 / 2;
@@ -798,6 +807,9 @@ impl Dominion {
     /// of what each point of size produces, less what strikes cost.
     pub fn planet_output(&self, p: &Planet) -> Stock {
         let mut out = [0.0; 3];
+        if p.reserve <= 0.0 {
+            return out;
+        }
         for &k in p.produces.iter().take(p.value as usize) {
             out[k] += self.tuning.income * p.tax * p.working();
         }
@@ -1355,13 +1367,18 @@ impl Dominion {
         }
     }
 
-    /// Every tick each planet adds its output to its stock.
+    /// Every tick each planet adds its output to its stock, extracted from
+    /// its reserve; a planet nearly empty gives what is left.
     fn earn(&mut self, dt: f32) {
         for i in 0..self.planets.len() {
             let out = self.planet_output(&self.planets[i]);
-            for (s, o) in self.planets[i].stock.iter_mut().zip(out) {
-                *s += dt * o;
+            let p = &mut self.planets[i];
+            let total = out.iter().sum::<f32>() * dt;
+            let scale = if total > p.reserve { p.reserve / total } else { 1.0 };
+            for (s, o) in p.stock.iter_mut().zip(out) {
+                *s += dt * o * scale;
             }
+            p.reserve = (p.reserve - total * scale).max(0.0);
         }
     }
 
@@ -2794,10 +2811,11 @@ pub fn status(d: &Dominion, selected: &[Entity], planet: Option<usize>) -> Strin
             Owner::Independent => "Independent".into(),
         };
         s.push_str(&format!(
-            "\nPlanet: {who}, size {}, makes {}/s, holds {} · tax {:.0}% ([ ] change it) · legitimacy {:.2}",
+            "\nPlanet: {who}, size {}, makes {}/s, holds {}, reserve {:.0} · tax {:.0}% ([ ] change it) · legitimacy {:.2}",
             p.value,
             rate_text(&d.planet_output(p)),
             stock_text(&p.stock),
+            p.reserve,
             p.tax * 100.0,
             p.legitimacy()
         ));

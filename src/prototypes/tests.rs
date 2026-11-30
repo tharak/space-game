@@ -481,6 +481,23 @@ fn ships_are_built_of_parts_and_wait_when_short() {
 }
 
 #[test]
+fn a_planet_runs_out_of_its_reserve() {
+    let (mut d, home) = economy();
+    d.tuning.ship_cost = 1e6;
+    d.planets[home].produces = [AMMO, FOOD, PARTS];
+    d.planets[home].stock = [0.0; 3];
+    // Size 2 would make 16 in 10 s at the default rate; only 4 is in the ground.
+    d.planets[home].reserve = 4.0;
+    d.step(10.0);
+    let made: f32 = d.planets[home].stock.iter().sum();
+    assert!((made - 4.0).abs() < 0.05, "{made}");
+    assert_eq!(d.planets[home].reserve, 0.0);
+    d.step(10.0);
+    let after: f32 = d.planets[home].stock.iter().sum();
+    assert!((after - made).abs() < 1e-3, "an empty planet makes nothing");
+}
+
+#[test]
 fn planets_make_their_kinds_at_their_tax_share() {
     let (mut d, home) = economy();
     d.tuning.ship_cost = 1e6;
