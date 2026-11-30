@@ -1156,7 +1156,7 @@ fn planet_spots_skip_the_vertices_next_to_a_planet() {
 
 
 mod escort_tests {
-    use super::super::escort::{Escort, PULSE_RANGE};
+    use super::super::escort::{Escort, GHOST_SECS, PULSE_RANGE};
     use super::*;
 
     fn start() -> (Dominion, Escort) {
@@ -1234,6 +1234,20 @@ mod escort_tests {
         let f = es.followers[0];
         es.cycle_formation(&mut d);
         assert_eq!(d.fleet(f).unwrap().formation, Formation::PLAYER[1]);
+    }
+
+    #[test]
+    fn a_formation_change_shows_placeholders_for_a_while() {
+        let (mut d, mut es) = start();
+        es.start_pulse();
+        pulse_out(&d, &mut es);
+        es.start_pulse();
+        pulse_out(&d, &mut es);
+        es.cycle_formation(&mut d);
+        assert_eq!(es.ghosts.len(), es.followers.len(), "one placeholder a follower");
+        assert!(es.ghost_secs > 0.0);
+        es.age(GHOST_SECS + 0.1);
+        assert_eq!(es.ghost_secs, 0.0, "the placeholders go away");
     }
 
     #[test]

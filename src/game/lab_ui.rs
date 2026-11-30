@@ -1166,6 +1166,7 @@ pub fn handle_lab_buttons(
                     es.pulse_tick(&proto.d, dt);
                     es.steer(&mut proto.d);
                     es.follow(&mut proto.d);
+                    es.age(dt);
                 }
                 proto.d.step(dt);
             }
@@ -1269,7 +1270,7 @@ pub fn handle_lab_buttons(
                 proto.camera,
                 proto.d.tuning,
                 proto.d.fleets.iter().map(|f| (f.id, f.pos, f.facing, f.ships, f.formation, f.dest)).collect::<Vec<_>>(),
-                proto.escort.as_ref().map(|e| (e.pulse, e.followers.clone(), e.dir))
+                proto.escort.as_ref().map(|e| (e.pulse, e.followers.clone(), e.dir, e.ghost_secs.ceil() as u32))
             );
             if key != proto.view.key && proto.since_render >= 0.04 {
                 let bg_key = format!("{}|{:?}|{bg_step}", proto.d.background_key(), proto.camera);

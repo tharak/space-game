@@ -16,7 +16,7 @@ use super::captains::Skill;
 use super::dominion::{Dominion, Formation, Owner, View};
 use bevy::prelude::Entity;
 
-use crate::sim::components::{Division, Order, Ship};
+use crate::sim::components::{Division, InDivision, Order, Ship, Slot};
 use crate::voronoi::Vec2;
 use crate::voronoi::raster::{Canvas, Rgb};
 
@@ -31,6 +31,9 @@ pub const PULSE_RANGE: f32 = 200.0;
 const FOLLOW_GAP: f32 = 40.0;
 /// Spread of the followers' slots behind the flagship (radians between them).
 const SLOT_SPREAD: f32 = 0.6;
+/// How long a formation change shows where the followers are going.
+pub const GHOST_SECS: f32 = 4.0;
+const GHOST_COL: Rgb = [150, 170, 210];
 const PULSE_COL: Rgb = [240, 200, 90];
 const FOLLOW_COL: Rgb = [235, 190, 80];
 const FLAG_COL: Rgb = [255, 255, 255];
@@ -50,6 +53,10 @@ pub struct Escort {
     pub formation: usize,
     /// Steering this frame (unit length, or zero to stop).
     pub dir: Vec2,
+    /// Placeholder positions (world pixels) where the followers are going
+    /// after a formation change, and how long they stay up.
+    pub ghosts: Vec<Vec2>,
+    pub ghost_secs: f32,
 }
 
 impl Escort {
@@ -71,7 +78,7 @@ impl Escort {
                 d.add_fleet(owner, at + side * off - dir * 40.0, dir.to_angle(), 1, None)
             })
             .collect();
-        Some(Escort { flagship, ships, followers: Vec::new(), pulse: None, formation: 0, dir: Vec2::ZERO })
+        Some(Escort { flagship, ships, followers: Vec::new(), pulse: None, formation: 0, dir: Vec2::ZERO, ghosts: Vec::new(), ghost_secs: 0.0 })
     }
 
     fn flagship_at(d: &Dominion, id: u32) -> Option<(Vec2, f32, Entity)> {
@@ -126,13 +133,40 @@ impl Escort {
         }
     }
 
-    /// The followers move on to the next formation.
+    /// The followers move on to the next formation, and placeholders show
+    /// where each one is going.
     pub fn cycle_formation(&mut self, d: &mut Dominion) {
         self.formation = (self.formation + 1) % Formation::PLAYER.len();
         let f = Formation::PLAYER[self.formation];
         for id in self.followers.clone() {
             d.set_formation(id, f);
         }
+        self.ghosts = self.placeholders(d);
+        self.ghost_secs = GHOST_SECS;
+    }
+
+    /// Where the followers' ships are going: their formation slots, in world pixels.
+    fn placeholders(&self, d: &mut Dominion) -> Vec<Vec2> {
+        let unit = d.unit();
+        let mut out = Vec::new();
+        for id in &self.followers {
+            let Some(e) = d.fleet(*id).map(|f| f.division) else { continue };
+            let Some(div) = d.world.get::<Division>(e).cloned() else { continue };
+            let slots: Vec<Vec2> = d
+                .world
+                .query::<(&Slot, &InDivision)>()
+                .iter(&d.world)
+                .filter(|(_, idv)| idv.0 == e)
+                .map(|(s, _)| s.0)
+                .collect();
+            out.extend(slots.into_iter().map(|s| div.to_world(s) * unit));
+        }
+        out
+    }
+
+    /// Counts the placeholders down.
+    pub fn age(&mut self, dt: f32) {
+        self.ghost_secs = (self.ghost_secs - dt).max(0.0);
     }
 
     /// Orders the flagship a little way along the steering direction (or
@@ -162,6 +196,11 @@ impl Escort {
         for id in &self.followers {
             if let Some(f) = d.fleet(*id) {
                 c.dashed_line(view.to_screen(f.pos), flag, 6.0, 5.0, FOLLOW_COL, 0.8);
+            }
+        }
+        if self.ghost_secs > 0.0 {
+            for g in &self.ghosts {
+                c.circle(view.to_screen(*g), 5.0, GHOST_COL, 0.7);
             }
         }
         if let Some(r) = self.pulse {
