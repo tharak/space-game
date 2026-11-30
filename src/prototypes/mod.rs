@@ -7,7 +7,6 @@ pub mod dominion;
 pub mod highways;
 pub mod mothership;
 pub mod rebellion;
-pub mod voxel;
 
 #[cfg(test)]
 mod tests;

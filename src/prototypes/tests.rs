@@ -1148,15 +1148,6 @@ fn each_layer_draws_on_its_own() {
 }
 
 #[test]
-fn voxel_ships_are_drawn_and_the_mothership_is_the_bigger_model() {
-    use super::voxel;
-    let art = voxel::art();
-    assert!(art.ship.px.iter().flatten().count() > 100);
-    assert!(art.mothership.len > art.ship.len, "the mothership is the bigger model");
-}
-
-
-#[test]
 fn the_home_planets_are_at_opposite_ends_of_the_map() {
     for seed in 1..=8 {
         let cfg = VoronoiConfig { seed, ..cfg() };

@@ -38,9 +38,9 @@ use crate::sim::battle::{Battle, DT, SimEvent, Tuning as BattleTuning};
 use super::captains::{Captain, Skill, draw_name, draw_skills};
 use super::mothership::{Mothership, Pod, PodKind};
 use super::highways::Highways;
-use super::voxel;
 use crate::sim::components::{Division, Flagship, Heading, InDivision, Morale, MothershipHull, Order, Pos, Ship, Stores, Supply, Weapon};
 pub use crate::sim::formation::Formation;
+use crate::sim::formation::SHIP_DART;
 use crate::voronoi::Vec2;
 use crate::voronoi::grid::voronoi_grid;
 use crate::voronoi::labs::cell_color;
@@ -49,9 +49,6 @@ use crate::voronoi::rng::ParkMiller;
 use crate::voronoi::sites::VoronoiConfig;
 
 pub const MAX_FLEETS_PER_SIDE: usize = 8;
-/// A combat ship's length in dart units (see [`dart_scale`]), and a mothership's.
-pub const SHIP_LEN: f32 = 36.0;
-pub const MOTHERSHIP_LEN: f32 = 90.0;
 /// Escorts each starting flagship has (it starts alone).
 pub const START_SHIPS: u32 = 0;
 pub const MIN_SHIPS: u32 = 1;
@@ -2607,23 +2604,29 @@ pub fn render(d: &Dominion, background: &Canvas, view: &View, opts: &DrawOptions
                 draw_icon(&mut c, supply_kind(&cargo), *s, (r * 0.6).max(2.0));
                 continue;
             }
-            // A mothership: its hull, with its ships aboard counted on it.
+            // A mothership: a big round hull with its ships aboard on it.
             if let Some(m) = f.ship_ids.get(k).and_then(|e| d.mothership_of_ship(*e)) {
-                let len = dart_scale * MOTHERSHIP_LEN;
+                let r = (dart_scale * 22.0).max(9.0);
                 if selected {
-                    c.circle(*s, len * 0.6, GOLD, 1.0);
+                    c.disc(*s, r + 3.5, GOLD, 1.0);
                 }
-                voxel::draw(&mut c, &voxel::art().mothership, *s, *heading, len);
+                c.disc(*s, r + 1.5, INK, 1.0);
+                c.disc(*s, r, mix(tone, WHITE, 0.15), 1.0);
+                c.circle(*s, r * 0.7, INK, 0.6);
                 draw_text(&mut c, *s, &m.carried.to_string(), WHITE);
                 continue;
             }
-            // A combat ship: its voxel hull, the flagship with a gold dot.
+            // The flagship: bigger, white, with a gold dot.
             let flagship = f.ship_ids.get(k).is_some_and(|e| d.world.get::<Flagship>(*e).is_some());
-            let len = dart_scale * SHIP_LEN * if flagship { 1.3 } else { 1.0 };
+            let (col, big) = if flagship { (WHITE, 1.6) } else { (tone, 1.0) };
+            let facing = Vec2::from_angle(*heading);
+            let pts = |k: f32| -> Vec<Vec2> { SHIP_DART.iter().map(|p| *s + facing.rotate(*p * dart_scale * k * big)).collect() };
+            // Selected ships get a gold outline.
             if selected {
-                c.circle(*s, len * 0.6, GOLD, 1.0);
+                c.polygon_fill(&pts(2.0), GOLD, 1.0);
             }
-            voxel::draw(&mut c, &voxel::art().ship, *s, *heading, len);
+            c.polygon_fill(&pts(1.45), INK, 1.0);
+            c.polygon_fill(&pts(1.0), col, 1.0);
             if flagship {
                 c.disc(*s, (dart_scale * 2.5).max(1.5), GOLD, 1.0);
             }
