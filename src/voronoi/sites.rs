@@ -25,7 +25,7 @@ pub struct VoronoiConfig {
 
 impl Default for VoronoiConfig {
     fn default() -> Self {
-        Self { seed: 123_456, sites: 40, metric: Metric::Euclidean, relax: 2, w: 720, h: 400 }
+        Self { seed: 123_456, sites: 20, metric: Metric::Euclidean, relax: 2, w: 720, h: 400 }
     }
 }
 

@@ -462,6 +462,45 @@ pub struct Dominion {
     face_timer: f32,
 }
 
+/// The vertices planets go on, at most `count`: the two homes first, the
+/// non-border vertices furthest left and right, then the rest of `order`.
+/// A planet never sits on a border vertex (one whose cell reaches the map's
+/// edge) or next to another planet, so there is always an empty vertex
+/// between two planets.
+pub(crate) fn planet_spots(nodes: &[Vec2], highways: &Highways, border: &[bool], order: &[usize], count: usize) -> Vec<usize> {
+    if nodes.len() < 2 {
+        return order.iter().take(count).copied().collect();
+    }
+    let mut blocked = vec![false; nodes.len()];
+    let mut spots: Vec<usize> = Vec::new();
+    let take = |i: usize, spots: &mut Vec<usize>, blocked: &mut Vec<bool>| {
+        spots.push(i);
+        blocked[i] = true;
+        for &m in &highways.neighbors[i] {
+            blocked[m] = true;
+        }
+    };
+    let mut cands: Vec<usize> = (0..nodes.len()).filter(|i| !border[*i]).collect();
+    if cands.len() < 2 {
+        cands = (0..nodes.len()).collect();
+    }
+    let west = *cands.iter().min_by(|a, b| nodes[**a].x.total_cmp(&nodes[**b].x)).unwrap();
+    take(west, &mut spots, &mut blocked);
+    let east = cands.iter().copied().filter(|i| *i != west && !blocked[*i]).max_by(|a, b| nodes[*a].x.total_cmp(&nodes[*b].x));
+    if let Some(east) = east {
+        take(east, &mut spots, &mut blocked);
+    }
+    for &i in order {
+        if spots.len() >= count {
+            break;
+        }
+        if !border[i] && !blocked[i] {
+            take(i, &mut spots, &mut blocked);
+        }
+    }
+    spots
+}
+
 /// For each planet, the planets its highways lead to next: a walk over the
 /// highway graph from its node that stops at the first planet it reaches.
 fn planet_links(highways: &Highways, planets: &[Planet]) -> Vec<Vec<usize>> {
@@ -529,28 +568,22 @@ impl Dominion {
         let sites = cfg.relaxed_sites();
         // The map's vertices are the planet sites; the cell edges between them are the highways.
         let regions = voronoi_grid(&sites, cfg.w, cfg.h, cfg.metric);
-        let (mut nodes, mut edges) = Delaunay::build(&sites).voronoi_graph(cfg.w as f32, cfg.h as f32);
+        let (mut nodes, mut edges, mut border) = Delaunay::build(&sites).voronoi_graph(cfg.w as f32, cfg.h as f32);
         if nodes.len() < 2 {
             nodes = sites.clone();
             edges.clear();
+            border = vec![false; nodes.len()];
         }
+        let highways = Highways::from_graph(nodes.clone(), &edges);
         let mut rng = ParkMiller::new(cfg.seed as i64 + 11);
         let mut order: Vec<usize> = (0..nodes.len()).collect();
         for i in (1..order.len()).rev() {
             let j = (rng.next_float() * (i + 1) as f32) as usize;
             order.swap(i, j.min(i));
         }
-        // The home planets: the vertices furthest left and right, so the two sides
-        // start at opposite ends of the map (they are the first planets).
-        if nodes.len() >= 2 {
-            let west = (0..nodes.len()).min_by(|a, b| nodes[*a].x.total_cmp(&nodes[*b].x)).unwrap();
-            let east = (0..nodes.len()).filter(|i| *i != west).max_by(|a, b| nodes[*a].x.total_cmp(&nodes[*b].x)).unwrap();
-            order.retain(|i| *i != west && *i != east);
-            order.insert(0, west);
-            order.insert(1, east);
-        }
+        let spots = planet_spots(&nodes, &highways, &border, &order, planets.max(2));
         let mut list: Vec<Planet> = Vec::new();
-        for &node in order.iter().take(planets.max(2).min(nodes.len())) {
+        for &node in &spots {
             let roll = rng.next_float();
             let value = if roll < 0.2 {
                 3
@@ -578,7 +611,6 @@ impl Dominion {
             });
         }
         let list_len = list.len();
-        let highways = Highways::from_graph(nodes, &edges);
         let links = planet_links(&highways, &list);
         let battle = battle_tuning(&tuning);
         let unit = UNIT * map_scale(cfg);

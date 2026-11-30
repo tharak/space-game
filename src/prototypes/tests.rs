@@ -122,7 +122,7 @@ fn the_world_starts_with_home_planets_fleets_and_garrisons() {
         }
     }
     assert_eq!(START_SHIPS, 0, "flagships start alone");
-    assert_eq!(free, 10);
+    assert_eq!(free, d.planets.len() as u32 - 2, "every planet but the two homes is independent");
     // Every planet starts with as many ships as its size.
     for (i, p) in d.planets.iter().enumerate() {
         let g = d.fleets.iter().find(|f| f.home == Some(i)).expect("garrison");
@@ -605,9 +605,10 @@ fn a_convoy_goes_through_enemy_cells() {
     let far = nearest_neighbour(&d, home);
     let (a, b) = (d.planets[home].pos, d.planets[far].pos);
     let target = d.add_fleet(BLUE, b, 0.0, 6, None);
-    // A big Red fleet sits on the road: its cell covers the middle.
+    // A big Red fleet sits beside the road, in its cell. It is 80 px off: the
+    // route runs through the map's junctions, and any closer its guns cut the convoy down.
     let mid = a + (b - a) * 0.5;
-    let red = d.add_fleet(RED, mid + (b - a).perp().normalize() * 40.0, 0.0, 60, None);
+    let red = d.add_fleet(RED, mid + (b - a).perp().normalize() * 80.0, 0.0, 60, None);
     let convoy = d.add_convoy(BLUE, a, [10.0, 0.0, 0.0], Some(target));
     // Cells don't stop supply: it passes the Red fleet and joins. The route
     // runs through the map's junctions, so it takes a little over 30 s.
@@ -1096,5 +1097,43 @@ fn the_home_planets_are_at_opposite_ends_of_the_map() {
         let red = d.planets.iter().find(|p| p.owner == RED).unwrap().pos;
         assert!(blue.x < red.x && red.x - blue.x > 0.6 * cfg.w as f32, "seed {seed}: blue {blue:?}, red {red:?}");
     }
+}
+
+
+#[test]
+fn planets_stay_off_the_border_and_apart() {
+    for seed in 1..=8 {
+        let cfg = VoronoiConfig { seed, ..cfg() };
+        let d = Dominion::with_mode(&cfg, 30, 3, Tuning::default(), Mode::Captains);
+        assert!(d.planets.len() >= 2, "seed {seed}: {} planets", d.planets.len());
+        for p in &d.planets {
+            for &m in &d.highways.neighbors[p.node] {
+                assert!(!d.planets.iter().any(|q| q.node == m), "seed {seed}: planets next to each other");
+            }
+        }
+    }
+}
+
+#[test]
+fn planet_spots_skip_the_border_and_the_vertices_next_to_a_planet() {
+    use super::highways::Highways;
+    // A 5 × 5 grid of vertices; the outer ring is the border.
+    let nodes: Vec<Vec2> = (0..25).map(|i| Vec2::new((i % 5) as f32 * 10.0, (i / 5) as f32 * 10.0)).collect();
+    let border: Vec<bool> = (0..25).map(|i| i % 5 == 0 || i % 5 == 4 || i / 5 == 0 || i / 5 == 4).collect();
+    let mut edges = Vec::new();
+    for i in 0..25 {
+        if i % 5 < 4 { edges.push((i, i + 1)); }
+        if i / 5 < 4 { edges.push((i, i + 5)); }
+    }
+    let h = Highways::from_graph(nodes.clone(), &edges);
+    let order: Vec<usize> = (0..25).collect();
+    let spots = planet_spots(&nodes, &h, &border, &order, 25);
+    assert!(spots.len() >= 2);
+    assert!(spots.iter().all(|s| !border[*s]), "a planet on the border: {spots:?}");
+    for (a, b) in spots.iter().enumerate().flat_map(|(a, x)| spots.iter().skip(a + 1).map(move |y| (*x, *y))) {
+        assert!(!h.neighbors[a].contains(&b), "{a} and {b} are next to each other");
+    }
+    // The interior is 3 × 3; with the rule at most 4 fit there (its corners, not adjacent).
+    assert!(spots.len() <= 5, "{spots:?}");
 }
 
