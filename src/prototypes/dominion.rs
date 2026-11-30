@@ -463,11 +463,9 @@ pub struct Dominion {
 }
 
 /// The vertices planets go on, at most `count`: the two homes first, the
-/// non-border vertices furthest left and right, then the rest of `order`.
-/// A planet never sits on a border vertex (one whose cell reaches the map's
-/// edge) or next to another planet, so there is always an empty vertex
-/// between two planets.
-pub(crate) fn planet_spots(nodes: &[Vec2], highways: &Highways, border: &[bool], order: &[usize], count: usize) -> Vec<usize> {
+/// vertices furthest left and right, then the rest of `order`. A planet never
+/// sits next to another planet, so there is always an empty vertex between two.
+pub(crate) fn planet_spots(nodes: &[Vec2], highways: &Highways, order: &[usize], count: usize) -> Vec<usize> {
     if nodes.len() < 2 {
         return order.iter().take(count).copied().collect();
     }
@@ -480,13 +478,9 @@ pub(crate) fn planet_spots(nodes: &[Vec2], highways: &Highways, border: &[bool],
             blocked[m] = true;
         }
     };
-    let mut cands: Vec<usize> = (0..nodes.len()).filter(|i| !border[*i]).collect();
-    if cands.len() < 2 {
-        cands = (0..nodes.len()).collect();
-    }
-    let west = *cands.iter().min_by(|a, b| nodes[**a].x.total_cmp(&nodes[**b].x)).unwrap();
+    let west = (0..nodes.len()).min_by(|a, b| nodes[*a].x.total_cmp(&nodes[*b].x)).unwrap();
     take(west, &mut spots, &mut blocked);
-    let east = cands.iter().copied().filter(|i| *i != west && !blocked[*i]).max_by(|a, b| nodes[*a].x.total_cmp(&nodes[*b].x));
+    let east = (0..nodes.len()).filter(|i| !blocked[*i]).max_by(|a, b| nodes[*a].x.total_cmp(&nodes[*b].x));
     if let Some(east) = east {
         take(east, &mut spots, &mut blocked);
     }
@@ -494,7 +488,7 @@ pub(crate) fn planet_spots(nodes: &[Vec2], highways: &Highways, border: &[bool],
         if spots.len() >= count {
             break;
         }
-        if !border[i] && !blocked[i] {
+        if !blocked[i] {
             take(i, &mut spots, &mut blocked);
         }
     }
@@ -568,11 +562,10 @@ impl Dominion {
         let sites = cfg.relaxed_sites();
         // The map's vertices are the planet sites; the cell edges between them are the highways.
         let regions = voronoi_grid(&sites, cfg.w, cfg.h, cfg.metric);
-        let (mut nodes, mut edges, mut border) = Delaunay::build(&sites).voronoi_graph(cfg.w as f32, cfg.h as f32);
+        let (mut nodes, mut edges) = Delaunay::build(&sites).voronoi_graph(cfg.w as f32, cfg.h as f32);
         if nodes.len() < 2 {
             nodes = sites.clone();
             edges.clear();
-            border = vec![false; nodes.len()];
         }
         let highways = Highways::from_graph(nodes.clone(), &edges);
         let mut rng = ParkMiller::new(cfg.seed as i64 + 11);
@@ -581,7 +574,7 @@ impl Dominion {
             let j = (rng.next_float() * (i + 1) as f32) as usize;
             order.swap(i, j.min(i));
         }
-        let spots = planet_spots(&nodes, &highways, &border, &order, planets.max(2));
+        let spots = planet_spots(&nodes, &highways, &order, planets.max(2));
         let mut list: Vec<Planet> = Vec::new();
         for &node in &spots {
             let roll = rng.next_float();

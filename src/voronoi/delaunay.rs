@@ -35,26 +35,16 @@ impl Delaunay {
     }
 
     /// The Voronoi diagram's vertices (each triangle's circumcentre) that lie
-    /// inside `[0, w] × [0, h]`, the Voronoi edges between them (each pair
-    /// of triangles sharing a Delaunay edge, both ends inside the map), and
-    /// for each vertex whether it is on the border: one of its three sites
-    /// is on the convex hull, so its cell reaches the map's edge.
-    pub fn voronoi_graph(&self, w: f32, h: f32) -> (Vec<Vec2>, Vec<(usize, usize)>, Vec<bool>) {
-        let mut hull = vec![false; self.points.len()];
-        for (e, &twin) in self.halfedges.iter().enumerate() {
-            if twin == usize::MAX {
-                hull[self.triangles[e]] = true;
-            }
-        }
+    /// inside `[0, w] × [0, h]`, and the Voronoi edges between them (each
+    /// pair of triangles sharing a Delaunay edge, both ends inside the map).
+    pub fn voronoi_graph(&self, w: f32, h: f32) -> (Vec<Vec2>, Vec<(usize, usize)>) {
         let mut node_of = vec![None; self.triangle_count()];
         let mut nodes = Vec::new();
-        let mut border = Vec::new();
         for (t, slot) in node_of.iter_mut().enumerate() {
             if let Some((c, _)) = self.circumcircle(t) {
                 if (0.0..=w).contains(&c.x) && (0.0..=h).contains(&c.y) {
                     *slot = Some(nodes.len());
                     nodes.push(c);
-                    border.push(self.triangles[3 * t..3 * t + 3].iter().any(|&s| hull[s]));
                 }
             }
         }
@@ -69,7 +59,7 @@ impl Delaunay {
                 }
             }
         }
-        (nodes, edges, border)
+        (nodes, edges)
     }
 
     pub fn triangle_count(&self) -> usize {

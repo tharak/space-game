@@ -1101,7 +1101,7 @@ fn the_home_planets_are_at_opposite_ends_of_the_map() {
 
 
 #[test]
-fn planets_stay_off_the_border_and_apart() {
+fn planets_are_never_next_to_each_other() {
     for seed in 1..=8 {
         let cfg = VoronoiConfig { seed, ..cfg() };
         let d = Dominion::with_mode(&cfg, 30, 3, Tuning::default(), Mode::Captains);
@@ -1115,11 +1115,10 @@ fn planets_stay_off_the_border_and_apart() {
 }
 
 #[test]
-fn planet_spots_skip_the_border_and_the_vertices_next_to_a_planet() {
+fn planet_spots_skip_the_vertices_next_to_a_planet() {
     use super::highways::Highways;
-    // A 5 × 5 grid of vertices; the outer ring is the border.
+    // A 5 × 5 grid of vertices.
     let nodes: Vec<Vec2> = (0..25).map(|i| Vec2::new((i % 5) as f32 * 10.0, (i / 5) as f32 * 10.0)).collect();
-    let border: Vec<bool> = (0..25).map(|i| i % 5 == 0 || i % 5 == 4 || i / 5 == 0 || i / 5 == 4).collect();
     let mut edges = Vec::new();
     for i in 0..25 {
         if i % 5 < 4 { edges.push((i, i + 1)); }
@@ -1127,13 +1126,12 @@ fn planet_spots_skip_the_border_and_the_vertices_next_to_a_planet() {
     }
     let h = Highways::from_graph(nodes.clone(), &edges);
     let order: Vec<usize> = (0..25).collect();
-    let spots = planet_spots(&nodes, &h, &border, &order, 25);
+    let spots = planet_spots(&nodes, &h, &order, 25);
     assert!(spots.len() >= 2);
-    assert!(spots.iter().all(|s| !border[*s]), "a planet on the border: {spots:?}");
     for (a, b) in spots.iter().enumerate().flat_map(|(a, x)| spots.iter().skip(a + 1).map(move |y| (*x, *y))) {
         assert!(!h.neighbors[a].contains(&b), "{a} and {b} are next to each other");
     }
-    // The interior is 3 × 3; with the rule at most 4 fit there (its corners, not adjacent).
-    assert!(spots.len() <= 5, "{spots:?}");
+    // On a 5 × 5 grid with no two picks next to each other, at most 13 fit.
+    assert!(spots.len() <= 13, "{spots:?}");
 }
 
