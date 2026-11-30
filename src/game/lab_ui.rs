@@ -444,7 +444,7 @@ pub fn setup_labs(mut commands: Commands, mut images: ResMut<Assets<Image>>, cfg
     let proto_image = images.add(picture.clone());
     let carrier_image = images.add(picture);
     let fleets = 3;
-    // prototype02 starts with just the two home planets: one mothership a side.
+    // prototype02 starts with the same planets as prototype01: one mothership a side.
     let make = |mode: Mode, image: Handle<Image>, planets: usize| Proto {
         d: Dominion::with_mode(&pcfg, planets, fleets, Tuning::default(), mode),
         mode,
@@ -466,7 +466,7 @@ pub fn setup_labs(mut commands: Commands, mut images: ResMut<Assets<Image>>, cfg
         camera_still: 0.0,
         last_camera: View::fit(&pcfg, VIEW_W, VIEW_H),
     };
-    let protos = vec![make(Mode::Captains, proto_image.clone(), 20), make(Mode::Motherships, carrier_image.clone(), 2)];
+    let protos = vec![make(Mode::Captains, proto_image.clone(), 20), make(Mode::Motherships, carrier_image.clone(), 20)];
     commands.insert_resource(Labs {
         state: LabState::new(&cfg.0),
         protos,
@@ -503,7 +503,7 @@ pub fn setup_labs(mut commands: Commands, mut images: ResMut<Assets<Image>>, cfg
                      rebelling, not in the brig) crew it: speed, launching, repairs and building ships aboard (out \
                      of parts) all follow them. Ships aboard keep order (cops). Fed, the people grow; starving or \
                      hit, they die. Past the revolt share the rebels leave in escape pods. Click it for its view; select ships near it \
-                     with it and right-click to take them aboard. The map has just the two home planets, one mothership each.",
+                     with it and right-click to take them aboard. The map has the planets too, one mothership each.",
                 );
                 p.spawn(row()).with_children(|r| proto_buttons(r, 1));
                 p.spawn((LabText::Proto(1), text("", 13.0, GREEN)));
