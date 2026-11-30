@@ -502,20 +502,43 @@ pub fn setup_labs(mut commands: Commands, mut images: ResMut<Assets<Image>>, cfg
                 button_for(r, "Voronoi labs →", LabAction::OpenLabs, BtnKind::Normal);
                 button_for(r, "ECS systems →", LabAction::OpenEcs, BtnKind::Normal);
                 button_for(r, "Hex board →", LabAction::OpenBoard, BtnKind::Normal);
-                button_for(r, "Prototypes 02 & 03 →", LabAction::OpenMotherships, BtnKind::Normal);
+                button_for(r, "Prototype 02 →", LabAction::OpenMotherships, BtnKind::Normal);
                 button_for(r, "Fleet battle & campaign →", LabAction::Game, BtnKind::Primary);
             });
             c.spawn((text("Prototypes built on the Voronoi toolkit.", 14.0, DIM), Node { margin: UiRect::bottom(Val::Px(10.0)), ..default() }));
             config_card(c, "Shared by the prototypes and the labs.");
+            c.spawn(panel()).with_children(|p| {
+                card_title(
+                    p,
+                    "prototype03 — Escort",
+                    "The player's flagship and three ships on the prototype02 map. Only the flagship is the player's: WASD steers it. \
+                     Key 1 grows a search circle from the flagship; the nearest free ship it reaches starts following. Key 2 \
+                     stops the most damaged follower following. Key 3 moves the followers on to the next formation. Anything within \
+                     reach fights as usual.",
+                );
+                p.spawn(row()).with_children(|r| proto_buttons(r, 2));
+                p.spawn((LabText::Proto(2), text("", 13.0, GREEN)));
+                p.spawn((
+                    PrototypeImage(2),
+                    ImageNode::new(escort_image.clone()),
+                    RelativeCursorPosition::default(),
+                    Node {
+                        width: Val::Percent(100.0),
+                        aspect_ratio: Some(VIEW_W as f32 / VIEW_H as f32),
+                        flex_shrink: 0.0,
+                        ..default()
+                    },
+                ));
+            });
         });
     });
 
-    // --- Prototypes 02 & 03: their own tab, each map with its card ---
+    // --- Prototype 02: its own page ---
     commands.spawn((MotherPage, page_root(), BackgroundColor(BG), ScrollPosition::default(), GlobalZIndex(10))).with_children(|m| {
         m.spawn(page_column(1500.0)).with_children(|c| {
             c.spawn(Node { align_items: AlignItems::Center, column_gap: Val::Px(16.0), ..row() }).with_children(|r| {
                 button_for(r, "← Home", LabAction::Back, BtnKind::Normal);
-                r.spawn(text("Prototypes 02 & 03", 24.0, TEXT));
+                r.spawn(text("Prototype 02 — Motherships", 24.0, TEXT));
             });
             c.spawn(panel()).with_children(|p| {
                 card_title(
@@ -536,29 +559,6 @@ pub fn setup_labs(mut commands: Commands, mut images: ResMut<Assets<Image>>, cfg
                 p.spawn((
                     PrototypeImage(1),
                     ImageNode::new(carrier_image),
-                    RelativeCursorPosition::default(),
-                    Node {
-                        width: Val::Percent(100.0),
-                        aspect_ratio: Some(VIEW_W as f32 / VIEW_H as f32),
-                        flex_shrink: 0.0,
-                        ..default()
-                    },
-                ));
-            });
-            c.spawn(panel()).with_children(|p| {
-                card_title(
-                    p,
-                    "prototype03 — Escort",
-                    "The player's flagship and three ships on the prototype02 map. Only the flagship is the player's: WASD steers it. \
-                     Key 1 grows a search circle from the flagship; the nearest free ship it reaches starts following. Key 2 \
-                     stops the most damaged follower following. Key 3 moves the followers on to the next formation. Anything within \
-                     reach fights as usual.",
-                );
-                p.spawn(row()).with_children(|r| proto_buttons(r, 2));
-                p.spawn((LabText::Proto(2), text("", 13.0, GREEN)));
-                p.spawn((
-                    PrototypeImage(2),
-                    ImageNode::new(escort_image.clone()),
                     RelativeCursorPosition::default(),
                     Node {
                         width: Val::Percent(100.0),
@@ -758,6 +758,15 @@ fn on_labs(phase: &Phase) -> bool {
 
 fn on_motherships(phase: &Phase) -> bool {
     *phase == Phase::Motherships
+}
+
+/// Whether prototype `i` runs and is drawn now: 02 on its page, 03 on the start page.
+fn proto_live(i: usize, phase: &Phase) -> bool {
+    match i {
+        1 => on_motherships(phase),
+        2 => on_start(phase),
+        _ => false,
+    }
 }
 
 pub fn handle_lab_buttons(
@@ -1023,10 +1032,9 @@ pub fn handle_lab_buttons(
                 bevy::input::mouse::MouseScrollUnit::Pixel => ev.y / 40.0,
             })
             .sum();
-        let live = on_motherships(&phase);
         for (i, proto) in labs.protos.iter_mut().enumerate() {
             let cursor = images.iter().find(|(_, img)| img.0 == i).map(|(c, _)| c);
-            pointer_one(proto, cursor, &mouse, &keys, notches, live && i > 0);
+            pointer_one(proto, cursor, &mouse, &keys, notches, proto_live(i, &phase));
         }
     }
 
@@ -1151,11 +1159,8 @@ pub fn handle_lab_buttons(
 
     /// Runs prototype01 in real time while the start page is open.
     pub fn step_proto(time: Res<Time>, phase: Res<Phase>, mut labs: ResMut<Labs>) {
-        if !on_motherships(&phase) {
-            return;
-        }
-        for proto in labs.protos.iter_mut().skip(1) {
-            if !proto.paused {
+        for (i, proto) in labs.protos.iter_mut().enumerate() {
+            if proto_live(i, &phase) && !proto.paused {
                 let dt = time.delta_secs().min(0.1) * proto.speed as f32;
                 if let Some(es) = proto.escort.as_mut() {
                     es.pulse_tick(&proto.d, dt);
@@ -1170,7 +1175,7 @@ pub fn handle_lab_buttons(
     /// prototype03's keys: WASD steers the flagship; 1 starts the search
     /// circle, 2 drops the most damaged follower, 3 changes formation.
     pub fn escort_keys(keys: Res<ButtonInput<KeyCode>>, phase: Res<Phase>, mut labs: ResMut<Labs>) {
-        if !on_motherships(&phase) {
+        if !on_start(&phase) {
             return;
         }
         let Some(proto) = labs.protos.get_mut(2) else { return };
@@ -1240,9 +1245,12 @@ pub fn handle_lab_buttons(
         mut images: ResMut<Assets<Image>>,
     ) {
         let labs = &mut *labs;
-        // prototypes 02 and 03, on their page only, at most ~25 frames a second.
-        if on_motherships(&phase) {
-          for proto in labs.protos.iter_mut().skip(1) {
+        // prototypes 02 and 03, on their pages only, at most ~25 frames a second.
+        if on_start(&phase) || on_motherships(&phase) {
+          for (i, proto) in labs.protos.iter_mut().enumerate() {
+            if !proto_live(i, &phase) {
+                continue;
+            }
             proto.since_render += time.delta_secs();
             if proto.camera != proto.last_camera {
                 proto.last_camera = proto.camera;
