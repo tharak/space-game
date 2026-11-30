@@ -451,9 +451,28 @@ fn an_unguarded_overtaxed_planet_revolts() {
     let p = d.planets[home];
     assert_eq!(p.owner, Owner::Independent);
     assert_eq!(d.revolts[0], 1);
-    let rebels = d.fleets.iter().find(|f| f.home == Some(home)).expect("a rebel garrison");
-    assert_eq!(rebels.owner, Owner::Independent);
-    assert!(rebels.ships >= 1);
+    // No garrison appears: with ships this expensive it can't build one.
+    assert!(!d.fleets.iter().any(|f| f.home == Some(home) && f.owner == Owner::Independent));
+}
+
+#[test]
+fn a_revolted_planet_builds_its_garrison_from_parts() {
+    let (mut d, home) = economy();
+    d.rebellion = Default::default();
+    d.tuning.income = 0.0;
+    d.tuning.ship_cost = 5.0;
+    d.planets[home].home_of = None;
+    d.planets[home].owner = Owner::Independent;
+    d.planets[home].value = 2;
+    d.planets[home].produces = [AMMO, FOOD, FOOD];
+    d.planets[home].stock = [0.0, 0.0, 20.0];
+    // Size 2 builds about 4 ships in 31 s from 20 parts at 5 each. New ships
+    // are equipped from the stock at maintenance, so the count can be a little
+    // lower; the planet must stop short of a ship it can't pay for.
+    d.step(31.0);
+    let built: u32 = d.fleets.iter().filter(|f| f.home == Some(home) && f.owner == Owner::Independent).map(|f| f.ships).sum();
+    assert!((2..=4).contains(&built), "built {built}");
+    assert!(d.planets[home].stock[PARTS] < 5.0, "{:?}", d.planets[home].stock);
 }
 
 #[test]

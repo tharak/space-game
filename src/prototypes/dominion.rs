@@ -112,8 +112,9 @@ pub const UNREST_SMOOTH_SECS: f32 = 10.0;
 pub const WARM_UP_STEPS: usize = 40;
 /// Most cops a planet's model gets.
 pub const MAX_COPS: usize = 200;
-/// Rebel ships per point of size for a planet whose people all rebelled.
-pub const REBELS_PER_SIZE: f32 = 10.0;
+/// Seconds for a size-1 planet to build one garrison ship from its parts (size 3
+/// is 3× faster). A planet that has gone independent builds its garrison this way.
+pub const GARRISON_BUILD_SECS: f32 = 15.0;
 
 /// The prototype's sliders.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -305,6 +306,8 @@ pub struct Planet {
     pub occupation: f32,
     /// Fighting nearby, 0..1 (adds hardship).
     pub war: f32,
+    /// Progress toward the next garrison ship (an independent planet builds them), 0..1.
+    pub build: f32,
     /// Smoothed share of its people actively rebelling.
     pub unrest: f32,
     /// Cops its rebellion model was last given.
@@ -598,6 +601,7 @@ impl Dominion {
                 tax: DEFAULT_TAX,
                 occupation: 0.0,
                 war: 0.0,
+                build: 0.0,
                 unrest: 0.0,
                 cops: 0,
                 home_of: None,
@@ -1353,6 +1357,7 @@ impl Dominion {
         }
         self.time += DT;
         self.earn(DT);
+        self.garrison(DT);
         self.hold_fire();
         self.face_timer += DT;
         if self.face_timer >= 0.5 {
@@ -1904,6 +1909,47 @@ impl Dominion {
         }
     }
 
+    /// An independent planet builds its garrison: a ship every
+    /// `GARRISON_BUILD_SECS` ÷ size, each paid for in parts at the ship cost
+    /// (the same as the players'), up to `INDEPENDENT_CAP_PER_SIZE` ships a size.
+    fn garrison(&mut self, dt: f32) {
+        let secs = GARRISON_BUILD_SECS;
+        let cost = self.tuning.ship_cost;
+        for i in 0..self.planets.len() {
+            let p = self.planets[i];
+            if p.owner != Owner::Independent {
+                self.planets[i].build = 0.0;
+                continue;
+            }
+            let have: u32 = self.fleets.iter().filter(|f| f.home == Some(i) && f.owner == Owner::Independent).map(|f| f.ships).sum();
+            if have >= INDEPENDENT_CAP_PER_SIZE * p.value {
+                self.planets[i].build = 0.0;
+                continue;
+            }
+            self.planets[i].build += dt * p.value as f32 / secs * p.working();
+            while self.planets[i].build >= 1.0 {
+                if self.planets[i].stock[PARTS] < cost {
+                    self.planets[i].build = 1.0;
+                    break;
+                }
+                self.planets[i].stock[PARTS] -= cost;
+                self.planets[i].build -= 1.0;
+                match self.fleets.iter().position(|f| f.home == Some(i) && f.owner == Owner::Independent) {
+                    Some(g) => {
+                        let e = self.fleets[g].division;
+                        crate::sim::add_ships(&mut self.world, e, 1);
+                        self.equip(e, [0.0; 3]);
+                        self.fleets[g].ships += 1;
+                    }
+                    None => {
+                        let facing = (Vec2::new(self.cfg.w as f32, self.cfg.h as f32) * 0.5 - p.pos).to_angle();
+                        self.spawn(Owner::Independent, p.pos, facing, 1, Some(i));
+                    }
+                }
+            }
+        }
+    }
+
     /// War and occupation evolve; every half second the people of Blue's
     /// and Red's planets take a step of the rebellion model; a planet whose
     /// smoothed rebel share passes the revolt share goes independent.
@@ -1932,23 +1978,22 @@ impl Dominion {
             let people = &mut self.people[i];
             people.step(p.legitimacy(), p.war * t.war_hardship, cops, &self.rebellion);
             let share = people.active_share();
-            let rebels = share + people.jailed_share();
             let pl = &mut self.planets[i];
             pl.cops = cops;
             pl.unrest += (share - pl.unrest) * blend;
             if pl.unrest > t.revolt_share {
-                self.revolt(i, side, rebels);
+                self.revolt(i, side);
             }
         }
     }
 
-    /// The planet goes independent; its rebels (active and jailed) arm a
-    /// garrison that fights whatever of the old owner's is there.
-    fn revolt(&mut self, i: usize, side: usize, rebels: f32) {
+    /// The planet goes independent. It starts with no garrison: it builds one
+    /// from its parts (see `garrison`).
+    fn revolt(&mut self, i: usize, side: usize) {
         self.revolts[side] += 1;
-        let (pos, value) = (self.planets[i].pos, self.planets[i].value);
         let p = &mut self.planets[i];
         p.owner = Owner::Independent;
+        p.build = 0.0;
         p.hold = None;
         p.tax = DEFAULT_TAX;
         p.occupation = 0.0;
@@ -1960,9 +2005,6 @@ impl Dominion {
                 f.home = None;
             }
         }
-        let ships = ((rebels * value as f32 * REBELS_PER_SIZE).round() as u32).max(1);
-        let facing = (Vec2::new(self.cfg.w as f32, self.cfg.h as f32) * 0.5 - pos).to_angle();
-        self.spawn(Owner::Independent, pos, facing, ships, Some(i));
         self.sync();
     }
 
