@@ -160,7 +160,6 @@ pub enum SliderParam {
     Planets,
     Fleets,
     FleetShips,
-    Production,
     FleetSpeed,
     CombatSpeed,
     Income,
@@ -194,7 +193,6 @@ impl SliderParam {
             SliderParam::Planets => (1.0, cfg.sites as f32, 1.0),
             SliderParam::Fleets => (1.0, MAX_FLEETS_PER_SIDE as f32, 1.0),
             SliderParam::FleetShips => (MIN_SHIPS as f32, MAX_SHIPS as f32, 1.0),
-            SliderParam::Production => (0.5, 30.0, 0.5),
             SliderParam::FleetSpeed => (5.0, 150.0, 1.0),
             SliderParam::CombatSpeed => (0.25, 20.0, 0.25),
             SliderParam::Income => (0.0, 10.0, 0.1),
@@ -228,7 +226,6 @@ impl SliderParam {
             SliderParam::FleetShips => {
                 proto.d.whole_fleets(&proto.selected).first().and_then(|id| proto.d.fleet(*id)).map_or(MIN_SHIPS as f32, |f| f.ships as f32)
             }
-            SliderParam::Production => proto.d.tuning.secs_per_ship,
             SliderParam::FleetSpeed => proto.d.tuning.speed,
             SliderParam::CombatSpeed => proto.d.tuning.combat_speed,
             SliderParam::Income => proto.d.tuning.income,
@@ -261,7 +258,6 @@ impl SliderParam {
             SliderParam::Planets => format!("{v:.0}"),
             SliderParam::Fleets => format!("{v:.0} a side"),
             SliderParam::FleetShips => format!("{v:.0} ships"),
-            SliderParam::Production => format!("{v:.1} s a ship (÷ planet value)"),
             SliderParam::FleetSpeed => format!("{v:.0} px/s (at 720 wide)"),
             SliderParam::CombatSpeed => format!("{v:.2}× the battle's rate of fire"),
             SliderParam::Income => format!("{v:.1} units/s per point of size (owner takes the tax)"),
@@ -425,7 +421,6 @@ fn set_slider(param: SliderParam, v: f32, cfg: &mut VoronoiConfig, labs: &mut La
                 proto.d.set_ships(id, v.round() as u32);
             }
         }
-        SliderParam::Production => proto.d.tuning.secs_per_ship = v,
         SliderParam::FleetSpeed => proto.d.tuning.speed = v,
         SliderParam::CombatSpeed => proto.d.tuning.combat_speed = v,
         SliderParam::Income => proto.d.tuning.income = v,
@@ -1204,7 +1199,7 @@ pub fn handle_lab_buttons(
             // Half-resolution regions while zooming or panning, sharp once still.
             let bg_step = if proto.camera_still < 0.25 { 2 } else { 1 };
             let marquee = proto.drag.filter(|d| d.2).map(|d| (d.0, d.1));
-            let opts = DrawOptions { borders: proto.borders, highways: true, planets: true, fleets: true, selected: proto.selected.clone(), marquee, step: 3, planet: proto.selected_planet };
+            let opts = DrawOptions { borders: proto.borders, planets: true, fleets: true, selected: proto.selected.clone(), marquee, step: 3, planet: proto.selected_planet };
             let key = format!(
                 "{}|{:?}|{:?}|{bg_step}|{:?}|{:?}",
                 proto.d.time,

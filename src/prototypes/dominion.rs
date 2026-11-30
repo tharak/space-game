@@ -1,7 +1,6 @@
 //! prototype01 — Fleet dominion, in real time. Space is split into Voronoi
-//! regions; some hold a planet. Every planet builds ships into its own
-//! garrison fleet; Blue's and Red's fleets can be commanded once they have
-//! 10 ships. Every ship is an entity in the battle's ECS world and every
+//! regions; some hold a planet. Every planet garrisons its own fleet;
+//! Blue's and Red's fleets can be commanded once they have 10 ships. Every ship is an entity in the battle's ECS world and every
 //! fleet is one of its divisions, run by the battle's own `SimTick`
 //! systems: steering, blocking, gunnery (cone, front/flank/rear hit
 //! chances, reload, hull), closing ranks and morale, so a fleet can be
@@ -21,8 +20,7 @@
 //! Fleets at a friendly planet draw from its stock; elsewhere supply ships
 //! bring it: planets load them for the nearest fleet in need, they travel
 //! the highways, join the fleet, trail it at a distance, empty as the
-//! fleet uses their cargo, and can be shot. A planet builds ships out of
-//! the parts in its stock.
+//! fleet uses their cargo, and can be shot.
 //!
 //! Unrest: every Blue or Red planet's people run Epstein's civil-violence
 //! model ([`super::rebellion`]). The owner's ships nearby are its cops,
@@ -120,8 +118,6 @@ pub const REBELS_PER_SIZE: f32 = 10.0;
 /// The prototype's sliders.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tuning {
-    /// Seconds to build one ship at a value-1 planet (value 3 is 3× faster).
-    pub secs_per_ship: f32,
     /// Fleet speed, pixels a second on a 720-wide map.
     pub speed: f32,
     /// Multiplies the battle's rate of fire, so map fights take seconds,
@@ -206,7 +202,6 @@ impl Default for Tuning {
         // Building must stay slower than a fleet in range can kill: 60 ships
         // firing at the front kill about 0.5 ships a second.
         Self {
-            secs_per_ship: 15.0,
             speed: 15.0,
             combat_speed: 3.0,
             income: 4.0,
@@ -302,8 +297,6 @@ pub struct Planet {
     /// `RESERVE_PER_SIZE` a point of size).
     pub reserve: f32,
     pub owner: Owner,
-    /// Progress toward the next ship, 0..1.
-    pub build: f32,
     /// An attacker holding the ungarrisoned planet, and for how long.
     pub hold: Option<(Owner, f32)>,
     /// Share of production its owner takes, 0..=MAX_TAX.
@@ -575,7 +568,6 @@ impl Dominion {
                 stock: [PLANET_STOCK; 3],
                 reserve: RESERVE_PER_SIZE * value as f32,
                 owner: Owner::Independent,
-                build: 0.0,
                 hold: None,
                 tax: DEFAULT_TAX,
                 occupation: 0.0,
@@ -1114,22 +1106,6 @@ impl Dominion {
         movers.into_iter().filter_map(|id| self.fleet(id)).max_by(|a, b| a.strength(&t).total_cmp(&b.strength(&t))).map(|f| f.id)
     }
 
-    /// The owner's captain nearest `pos` (by highway) whose escorts and
-    /// the ships on their way to it are fewer than it commands.
-    fn fleet_with_room(&self, owner: Owner, pos: Vec2) -> Option<u32> {
-        self.fleets
-            .iter()
-            .filter(|f| f.owner == owner && f.captain.is_some() && f.morale != Morale::Routed)
-            .filter(|f| {
-                let coming: u32 =
-                    self.fleets.iter().filter(|g| g.joining == Some(f.id) && g.armed()).map(|g| g.ships).sum();
-                ((self.escorts(f) + coming) as f32) < self.capacity(f)
-            })
-            .map(|f| (f.id, self.road_distance(pos, f.pos)))
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(id, _)| id)
-    }
-
     /// These ships (all of one fleet) become a new fleet where they are,
     /// holding; nothing when empty.
     fn split_off(&mut self, ships: &[Entity]) {
@@ -1352,7 +1328,6 @@ impl Dominion {
         }
         self.time += DT;
         self.earn(DT);
-        self.produce(DT);
         self.hold_fire();
         self.face_timer += DT;
         if self.face_timer >= 0.5 {
@@ -1859,74 +1834,6 @@ impl Dominion {
         let _ = unit;
     }
 
-    fn produce(&mut self, dt: f32) {
-        let secs = self.tuning.secs_per_ship.max(0.1);
-        let cost = self.tuning.ship_cost;
-        for i in 0..self.planets.len() {
-            let (owner, value, pos) = (self.planets[i].owner, self.planets[i].value, self.planets[i].pos);
-            let garrison = self.fleets.iter().position(|f| f.home == Some(i) && f.owner == owner);
-            let full = matches!(owner, Owner::Independent)
-                && garrison.is_some_and(|g| self.fleets[g].ships >= INDEPENDENT_CAP_PER_SIZE * value);
-            if full {
-                self.planets[i].build = 0.0;
-                continue;
-            }
-            self.planets[i].build += dt * value as f32 / secs * self.planets[i].working();
-            while self.planets[i].build >= 1.0 {
-                // Ships are built of parts; short of them, the ship waits.
-                if self.planets[i].stock[PARTS] < cost {
-                    self.planets[i].build = 1.0;
-                    break;
-                }
-                self.planets[i].stock[PARTS] -= cost;
-                self.planets[i].build -= 1.0;
-                // To the nearest captain with room: at once if the fleet is
-                // here, else the new ship travels to join it.
-                let r = self.capture_radius();
-                if let Some(target) = self.fleet_with_room(owner, pos) {
-                    let tf = self.fleet_index(target).unwrap();
-                    if self.fleets[tf].pos.distance(pos) <= r {
-                        let e = self.fleets[tf].division;
-                        crate::sim::add_ships(&mut self.world, e, 1);
-                        self.equip(e, [0.0; 3]);
-                        self.fleets[tf].ships += 1;
-                    } else {
-                        let facing = (self.fleets[tf].pos - pos).to_angle();
-                        let id = self.spawn(owner, pos, facing, 1, None);
-                        let fi = self.fleet_index(id).unwrap();
-                        self.fleets[fi].joining = Some(target);
-                        let to = self.fleets[tf].pos;
-                        self.route_to(fi, to);
-                    }
-                    continue;
-                }
-                // No room anywhere: into the ships already here, its
-                // garrison or else the biggest fleet resting at the planet.
-                let here = self.fleets.iter().position(|f| f.home == Some(i) && f.owner == owner).or_else(|| {
-                    (0..self.fleets.len())
-                        .filter(|g| {
-                            let f = &self.fleets[*g];
-                            self.belongs_to_planet(f, i) && f.armed() && f.route.is_empty() && f.morale != Morale::Routed && f.pos.distance(pos) <= r
-                        })
-                        .max_by_key(|g| self.fleets[*g].ships)
-                });
-                match here {
-                    Some(g) => {
-                        let e = self.fleets[g].division;
-                        crate::sim::add_ships(&mut self.world, e, 1);
-                        // Built bare: the planet's stock fills it at the next phase.
-                        self.equip(e, [0.0; 3]);
-                        self.fleets[g].ships += 1;
-                    }
-                    None => {
-                        let facing = (Vec2::new(self.cfg.w as f32, self.cfg.h as f32) * 0.5 - pos).to_angle();
-                        self.spawn(owner, pos, facing, 1, Some(i));
-                    }
-                }
-            }
-        }
-    }
-
     fn capture(&mut self, dt: f32) {
         let r = self.capture_radius();
         for i in 0..self.planets.len() {
@@ -1956,7 +1863,6 @@ impl Dominion {
             if held >= HOLD_SECS * k - 1e-4 {
                 let p = &mut self.planets[i];
                 p.owner = by;
-                p.build = 0.0;
                 p.hold = None;
                 // A fresh conquest is resented.
                 p.occupation = OCCUPATION_PENALTY * k;
@@ -2018,7 +1924,6 @@ impl Dominion {
         let (pos, value) = (self.planets[i].pos, self.planets[i].value);
         let p = &mut self.planets[i];
         p.owner = Owner::Independent;
-        p.build = 0.0;
         p.hold = None;
         p.tax = DEFAULT_TAX;
         p.occupation = 0.0;
@@ -2086,8 +1991,6 @@ impl Dominion {
 pub struct DrawOptions {
     /// The cells' borders.
     pub borders: bool,
-    /// The highways (the map's routes).
-    pub highways: bool,
     /// Planets, with their people, rings and garrisons.
     pub planets: bool,
     /// Fleets and their ships, supply trains and shots.
@@ -2104,7 +2007,7 @@ pub struct DrawOptions {
 
 impl Default for DrawOptions {
     fn default() -> Self {
-        Self { borders: true, highways: true, planets: true, fleets: true, selected: Vec::new(), marquee: None, step: 3, planet: None }
+        Self { borders: true, planets: true, fleets: true, selected: Vec::new(), marquee: None, step: 3, planet: None }
     }
 }
 
@@ -2127,7 +2030,6 @@ const PLANET: Rgb = [230, 220, 170];
 const REBEL: Rgb = [235, 60, 50];
 const JAILED: Rgb = [70, 45, 45];
 const CALM: Rgb = [110, 220, 120];
-const HIGHWAY: Rgb = [110, 120, 150];
 pub const RESOURCE_COLORS: [Rgb; 3] = [[235, 80, 60], [90, 200, 100], [175, 180, 190]];
 const UNREST_LOW: Rgb = [240, 210, 90];
 const UNREST_HIGH: Rgb = [235, 60, 50];
@@ -2547,11 +2449,6 @@ pub fn render(d: &Dominion, background: &Canvas, view: &View, opts: &DrawOptions
                 c.set(x as i32, y as i32, col);
             }
         }
-    }
-    // Highways.
-    for &(a, b) in d.highways.edges.iter().filter(|_| opts.highways) {
-        c.line(view.to_screen(d.highways.nodes[a]), view.to_screen(d.highways.nodes[b]), 1.5, INK, 0.6);
-        c.line(view.to_screen(d.highways.nodes[a]), view.to_screen(d.highways.nodes[b]), 1.0, HIGHWAY, 0.7);
     }
     // Planets: their people inside, the capture ring and unrest arc
     // around, an icon per point of size above.

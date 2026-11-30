@@ -143,68 +143,8 @@ fn the_world_starts_with_home_planets_fleets_and_garrisons() {
 }
 
 #[test]
-fn planets_build_ships_into_their_garrison() {
-    let mut d = world();
-    d.tuning.secs_per_ship = 6.0;
-    // Build mechanics only: no costs, no strikes, no captain with room.
-    d.rebellion.threshold = 2.0;
-    d.tuning.ship_cost = 0.0;
-    d.tuning.command = 0.0;
-    let home = d.planets.iter().position(|p| p.owner == BLUE).unwrap();
-    d.planets[home].value = 2;
-    let g = d.fleets.iter().find(|f| f.home == Some(home)).expect("a garrison");
-    let (id, start) = (g.id, g.ships);
-    d.step(3.05);
-    assert_eq!(ships(&d, id), start + 1);
-    d.step(21.0);
-    let g = d.fleet(id).unwrap();
-    assert_eq!(g.ships, start + 8);
-    assert_eq!(g.ship_px.len() as u32, start + 8);
-    // Without a captain it can still be ordered away.
-    assert!(d.order_move(id, Vec2::new(360.0, 200.0)));
-}
-
-#[test]
-fn a_new_ship_goes_to_the_nearest_captain_with_room() {
-    let (mut d, home) = economy();
-    no_independents(&mut d);
-    d.tuning.ship_cost = 0.0;
-    d.tuning.food_per_phase = 0.0;
-    d.tuning.command = 2.0;
-    let far_p = farthest_neighbour(&d, home);
-    let (a, b) = (d.planets[home].pos, d.planets[far_p].pos);
-    // A full captain close by, one with room further away.
-    let full = captained(&mut d, BLUE, a + (b - a) * 0.3, 0.0, 3);
-    let roomy = captained(&mut d, BLUE, a + (b - a) * 0.7, 0.0, 1);
-    d.step(0.6);
-    assert_eq!(ships(&d, full), 3);
-    let coming: Vec<&Fleet> = d.fleets.iter().filter(|f| f.joining == Some(roomy)).collect();
-    assert!(!coming.is_empty(), "a reinforcement is on its way");
-    // It travels there and joins; once both have no room, ships stay home.
-    d.step(20.0);
-    assert_eq!(ships(&d, roomy), 3);
-    assert!(!d.fleets.iter().any(|f| f.joining.is_some()));
-    let garrison = d.fleets.iter().find(|f| f.home == Some(home)).expect("the rest garrison the planet");
-    assert!(garrison.ships > 0);
-}
-
-#[test]
-fn a_new_ship_joins_the_fleet_resting_at_its_planet() {
-    let (mut d, home) = economy();
-    d.tuning.ship_cost = 0.0;
-    d.tuning.food_per_phase = 0.0;
-    let at = d.planets[home].pos;
-    let id = captained(&mut d, BLUE, at, 0.0, 4);
-    let before = ships(&d, id);
-    d.step(1.0);
-    assert!(ships(&d, id) > before, "the new ships joined the captain's fleet");
-    assert_eq!(d.fleets.iter().filter(|f| f.owner == BLUE).count(), 1, "no new garrison");
-}
-
-#[test]
 fn independents_never_take_orders_and_cap_their_garrison() {
     let mut d = world();
-    d.tuning.secs_per_ship = 2.0;
     let g = d.fleets.iter().find(|f| matches!(f.owner, Owner::Independent)).unwrap().clone();
     assert!(!d.controllable_id(g.id));
     assert!(!d.order_move(g.id, Vec2::ZERO));
@@ -239,7 +179,6 @@ fn fleets_only_travel_on_highways() {
     d.tuning.food_per_phase = 0.0;
     let home = d.planets.iter().position(|p| p.owner == BLUE).unwrap();
     let far = d.planets.iter().position(|p| p.owner == RED).unwrap();
-    d.tuning.secs_per_ship = 1e6;
     let at = d.planets[home].pos;
     let a = captained(&mut d, BLUE, at, 0.0, 6);
     // Ordered to empty space: it goes to the nearest point on a highway.
@@ -461,23 +400,9 @@ fn economy() -> (Dominion, usize) {
     for (i, p) in d.planets.iter_mut().enumerate() {
         p.value = if i == home { 2 } else { 0 };
     }
-    d.tuning.secs_per_ship = 0.5;
     // Content people: nobody ever rebels.
     d.rebellion.threshold = 2.0;
     (d, home)
-}
-
-#[test]
-fn ships_are_built_of_parts_and_wait_when_short() {
-    let (mut d, home) = economy();
-    d.tuning.ship_cost = 5.0;
-    d.tuning.income = 0.0;
-    d.planets[home].stock = [50.0, 50.0, 12.0];
-    // (Before the maintenance phase, when the garrison would draw parts.)
-    d.step(3.0);
-    // Two ships built, then the planet waits for parts.
-    assert_eq!(d.ships_of(BLUE), 2);
-    assert!((d.planets[home].stock[PARTS] - 2.0).abs() < 1e-3);
 }
 
 #[test]
@@ -732,7 +657,6 @@ fn captains_travel_apart_and_never_merge() {
     let mut d = world();
     d.clear_fleets();
     d.tuning.food_per_phase = 0.0;
-    d.tuning.secs_per_ship = 1e6;
     let home = d.planets.iter().position(|p| p.owner == BLUE).unwrap();
     let ns = d.links[home].clone();
     let (p1, p2) = (d.planets[ns[0]].pos, d.planets[ns[1]].pos);
@@ -915,7 +839,6 @@ fn a_conqueror_takes_planets_twice_as_fast() {
     d.fleets.retain(|f| f.home != Some(i));
     d.clear_fleets();
     d.tuning.food_per_phase = 0.0;
-    d.tuning.secs_per_ship = 1e6;
     captained_with(&mut d, BLUE, p.pos, 0.0, 5, Skill::Conqueror);
     d.step(HOLD_SECS * 0.5 + 0.2);
     assert_eq!(d.planets[i].owner, BLUE);
@@ -1154,12 +1077,12 @@ fn each_layer_draws_on_its_own() {
     let d = world();
     let view = View::fit(&d.cfg, VIEW_W, VIEW_H);
     let bg = render_background(&d, &view, 1);
-    let off = DrawOptions { borders: false, highways: false, planets: false, fleets: false, ..Default::default() };
+    let off = DrawOptions { borders: false, planets: false, fleets: false, ..Default::default() };
     let none = render(&d, &bg, &view, &off);
     assert!(none.px == bg.px, "no layers: just the background");
     let planets = render(&d, &bg, &view, &DrawOptions { planets: true, ..off.clone() });
     let fleets = render(&d, &bg, &view, &DrawOptions { fleets: true, ..off.clone() });
-    let map = render(&d, &bg, &view, &DrawOptions { borders: true, highways: true, ..off.clone() });
+    let map = render(&d, &bg, &view, &DrawOptions { borders: true, ..off.clone() });
     assert!(planets.px != bg.px && fleets.px != bg.px && map.px != bg.px);
     assert!(planets.px != fleets.px);
 }
