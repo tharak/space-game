@@ -506,7 +506,6 @@ pub fn setup_labs(mut commands: Commands, mut images: ResMut<Assets<Image>>, cfg
                 button_for(r, "Fleet battle & campaign →", LabAction::Game, BtnKind::Primary);
             });
             c.spawn((text("Prototypes built on the Voronoi toolkit.", 14.0, DIM), Node { margin: UiRect::bottom(Val::Px(10.0)), ..default() }));
-            config_card(c, "Shared by the prototypes and the labs.");
             c.spawn(panel()).with_children(|p| {
                 card_title(
                     p,
@@ -530,6 +529,7 @@ pub fn setup_labs(mut commands: Commands, mut images: ResMut<Assets<Image>>, cfg
                     },
                 ));
             });
+            config_card(c, "Shared by the prototypes and the labs.");
         });
     });
 
