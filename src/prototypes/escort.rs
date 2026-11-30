@@ -31,12 +31,38 @@ pub const PULSE_RANGE: f32 = 200.0;
 const FOLLOW_GAP: f32 = 40.0;
 /// Spread of the followers' slots behind the flagship (radians between them).
 const SLOT_SPREAD: f32 = 0.6;
+// The boid rules, from SpaceCommanders' boids simulation (world pixels and seconds).
+/// Followers closer than this push each other apart.
+const SEPARATION_DIST: f32 = 16.0;
+const SEPARATION_WEIGHT: f32 = 6.5;
+/// Share of the speed a follower turns toward the average heading of the others.
+const ALIGNMENT_WEIGHT: f32 = 0.18;
+/// Share of the speed a follower turns toward the flagship's heading.
+const DESIRED_HEADING_WEIGHT: f32 = 0.25;
+/// Within this distance of its slot a follower is in place.
+const ARRIVAL_DIST: f32 = 4.0;
+/// Within this distance of its slot separation eases off to `FINAL_APPROACH_SEP`.
+const FINAL_APPROACH_DIST: f32 = 40.0;
+const FINAL_APPROACH_SEP: f32 = 0.15;
+/// How fast velocity follows the forces, and the speed under which heading stays.
+const VELOCITY_RESPONSE: f32 = 1.55;
+const HEADING_VEL_THRESHOLD: f32 = 1.0;
+/// The order is placed this many seconds ahead along the boid's velocity.
+const LOOKAHEAD: f32 = 2.0;
 /// How long a formation change shows where the followers are going.
 pub const GHOST_SECS: f32 = 4.0;
 const GHOST_COL: Rgb = [150, 170, 210];
 const PULSE_COL: Rgb = [240, 200, 90];
 const FOLLOW_COL: Rgb = [235, 190, 80];
 const FLAG_COL: Rgb = [255, 255, 255];
+
+/// A follower's velocity (world pixels a second) between ticks. Its position
+/// and heading come from its fleet.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Boid {
+    pub id: u32,
+    pub vel: Vec2,
+}
 
 /// The player's flagship and its ships.
 #[derive(Clone, Debug)]
@@ -53,6 +79,8 @@ pub struct Escort {
     pub formation: usize,
     /// Steering this frame (unit length, or zero to stop).
     pub dir: Vec2,
+    /// The followers' boid state, one per follower.
+    pub boids: Vec<Boid>,
     /// Placeholder positions (world pixels) where the followers are going
     /// after a formation change, and how long they stay up.
     pub ghosts: Vec<Vec2>,
@@ -78,7 +106,7 @@ impl Escort {
                 d.add_fleet(owner, at + side * off - dir * 40.0, dir.to_angle(), 1, None)
             })
             .collect();
-        Some(Escort { flagship, ships, followers: Vec::new(), pulse: None, formation: 0, dir: Vec2::ZERO, ghosts: Vec::new(), ghost_secs: 0.0 })
+        Some(Escort { flagship, ships, followers: Vec::new(), pulse: None, formation: 0, dir: Vec2::ZERO, boids: Vec::new(), ghosts: Vec::new(), ghost_secs: 0.0 })
     }
 
     fn flagship_at(d: &Dominion, id: u32) -> Option<(Vec2, f32, Entity)> {
@@ -177,15 +205,69 @@ impl Escort {
         set_order(d, division, to, facing);
     }
 
-    /// Orders each follower to its slot behind the flagship.
-    pub fn follow(&self, d: &mut Dominion) {
+    /// Moves each follower with the boid rules: it is pulled toward its slot
+    /// behind the flagship, pushed off its neighbours (the other followers and
+    /// the flagship), and turns toward the others' average heading and the
+    /// flagship's. The battle then moves it toward a point a little ahead along
+    /// its velocity.
+    pub fn follow(&mut self, d: &mut Dominion, dt: f32) {
         let Some((at, facing, _)) = Self::flagship_at(d, self.flagship) else { return };
+        let speed = d.tuning.speed;
         let n = self.followers.len() as f32;
-        for (k, id) in self.followers.iter().enumerate() {
-            let Some(division) = d.fleet(*id).map(|f| f.division) else { continue };
-            let slot = (k as f32 - (n - 1.0) / 2.0) * SLOT_SPREAD;
-            let to = at + Vec2::from_angle(facing + PI + slot) * FOLLOW_GAP;
-            set_order(d, division, to, facing);
+        // Keep one boid per follower.
+        let followers = self.followers.clone();
+        self.boids.retain(|b| followers.contains(&b.id));
+        for id in &followers {
+            if !self.boids.iter().any(|b| b.id == *id) {
+                self.boids.push(Boid { id: *id, vel: Vec2::ZERO });
+            }
+        }
+        // The followers as they are now: position, heading, division.
+        let snap: Vec<(u32, Vec2, Vec2, Entity)> = followers
+            .iter()
+            .filter_map(|id| d.fleet(*id).map(|f| (*id, f.pos, Vec2::from_angle(f.facing), f.division)))
+            .collect();
+        let flag_heading = Vec2::from_angle(facing);
+        for (k, (id, pos, heading, division)) in snap.iter().enumerate() {
+            let slot = at + Vec2::from_angle(facing + PI + (k as f32 - (n - 1.0) / 2.0) * SLOT_SPREAD) * FOLLOW_GAP;
+            let Some(b) = self.boids.iter_mut().find(|b| b.id == *id) else { continue };
+            let to_slot = slot - *pos;
+            let dist = to_slot.length();
+            let arrived = dist <= ARRIVAL_DIST;
+            let mut force = if arrived { Vec2::ZERO } else { to_slot.normalize_or_zero() * speed };
+            // Near the slot, separation eases off so the ranks can close.
+            let approach = if dist >= FINAL_APPROACH_DIST {
+                0.0
+            } else {
+                ((FINAL_APPROACH_DIST - dist) / (FINAL_APPROACH_DIST - ARRIVAL_DIST).max(1.0)).clamp(0.0, 1.0)
+            };
+            let sep_weight = SEPARATION_WEIGHT * (1.0 - approach * (1.0 - FINAL_APPROACH_SEP));
+            // Separation from every neighbour, the flagship included.
+            let neighbours = snap.iter().filter(|o| o.0 != *id).map(|o| o.1).chain(std::iter::once(at));
+            for other in neighbours {
+                let sep = pos.distance(other);
+                if sep >= SEPARATION_DIST {
+                    continue;
+                }
+                force += (*pos - other).normalize_or_zero() * (SEPARATION_DIST - sep) * sep_weight;
+            }
+            // Alignment with the other followers' headings.
+            let mut align = Vec2::ZERO;
+            let mut count = 0;
+            for o in snap.iter().filter(|o| o.0 != *id) {
+                align += o.2;
+                count += 1;
+            }
+            if count > 0 {
+                force += align.normalize_or_zero() * speed * ALIGNMENT_WEIGHT;
+            }
+            if !arrived {
+                force += flag_heading * speed * DESIRED_HEADING_WEIGHT;
+            }
+            b.vel += (force - b.vel) * (dt * VELOCITY_RESPONSE).min(1.0);
+            let next_heading = if b.vel.length() > HEADING_VEL_THRESHOLD { b.vel.normalize() } else { *heading };
+            let target = *pos + b.vel * LOOKAHEAD;
+            set_order(d, *division, target, next_heading.to_angle());
         }
     }
 

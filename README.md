@@ -75,7 +75,7 @@ The **Prototype 02 →** button on the start page opens its own page. Its card i
 
 ## prototype03 — Escort
 
-A card on the start page, under the config. The same map as prototype02, with the player's flagship and three ships beside Blue's home planet. Only the flagship is the player's: **WASD** steers it. **1** grows a search circle from the flagship; the nearest free ship it reaches starts following (the circle stops at 200 px if it reaches none). **2** stops the most damaged follower following. **3** moves the followers on to the next formation, and shows grey placeholder rings where each follower is heading for four seconds. Followers keep in a group behind the flagship. Code: `src/prototypes/escort.rs`, keys in `src/game/lab_ui.rs` (`escort_keys`).
+A card on the start page, under the config. The same map as prototype02, with the player's flagship and three ships beside Blue's home planet. Only the flagship is the player's: **WASD** steers it. **1** grows a search circle from the flagship; the nearest free ship it reaches starts following (the circle stops at 200 px if it reaches none). **2** stops the most damaged follower following. **3** moves the followers on to the next formation, and shows grey placeholder rings where each follower is heading for four seconds. Followers keep in a group behind the flagship and move with the boid rules from SpaceCommanders (separation, alignment with the others, a turn toward the flagship's heading, easing in at the slot). Code: `src/prototypes/escort.rs`, keys in `src/game/lab_ui.rs` (`escort_keys`).
 
 Tests: `cargo test prototypes`. `cargo run --release --example prototype01_dump -- <dir>` plays three minutes and writes frames, a 4× close-up of each, and render timings.
 

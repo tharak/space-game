@@ -1258,7 +1258,7 @@ mod escort_tests {
         es.dir = Vec2::new(1.0, 0.0);
         for _ in 0..200 {
             es.steer(&mut d);
-            es.follow(&mut d);
+            es.follow(&mut d, 0.1);
             d.step(0.1);
         }
         let flag = d.fleet(es.flagship).unwrap().pos;

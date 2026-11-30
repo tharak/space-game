@@ -1165,7 +1165,7 @@ pub fn handle_lab_buttons(
                 if let Some(es) = proto.escort.as_mut() {
                     es.pulse_tick(&proto.d, dt);
                     es.steer(&mut proto.d);
-                    es.follow(&mut proto.d);
+                    es.follow(&mut proto.d, dt);
                     es.age(dt);
                 }
                 proto.d.step(dt);
