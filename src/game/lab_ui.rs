@@ -174,13 +174,6 @@ pub enum SliderParam {
     Command,
     CaptainDeath,
     // prototype02
-    CrewPerShip,
-    LaunchRate,
-    StartPopulation,
-    HungerHardship,
-    PartsHardship,
-    CrowdHardship,
-    MothershipBuild,
     GrowRadius,
     Crack,
     Weight(usize),
@@ -206,11 +199,6 @@ impl SliderParam {
             SliderParam::FlagshipShips => (1.0, 10.0, 0.5),
             SliderParam::Command => (1.0, 40.0, 1.0),
             SliderParam::CaptainDeath => (0.0, 1.0, 0.05),
-            SliderParam::CrewPerShip => (1.0, 60.0, 1.0),
-            SliderParam::LaunchRate => (0.1, 5.0, 0.1),
-            SliderParam::StartPopulation => (50.0, 1100.0, 10.0),
-            SliderParam::HungerHardship | SliderParam::PartsHardship | SliderParam::CrowdHardship => (0.0, 1.0, 0.05),
-            SliderParam::MothershipBuild => (2.0, 120.0, 1.0),
             SliderParam::GrowRadius => (0.0, LabState::grow_max(cfg), 1.0),
             SliderParam::Crack => (0.5, 10.0, 0.1),
             SliderParam::Weight(_) => (0.2, 4.0, 0.1),
@@ -218,7 +206,7 @@ impl SliderParam {
     }
 
     fn get(self, cfg: &VoronoiConfig, st: &LabState, protos: &[Proto]) -> f32 {
-        let (proto, carrier) = (&protos[0], &protos[1]);
+        let proto = &protos[0];
         match self {
             SliderParam::Sites => cfg.sites as f32,
             SliderParam::Planets => proto.planets.min(cfg.sites) as f32,
@@ -239,13 +227,6 @@ impl SliderParam {
             SliderParam::FlagshipShips => proto.d.tuning.flagship_ships,
             SliderParam::Command => proto.d.tuning.command,
             SliderParam::CaptainDeath => proto.d.tuning.captain_death,
-            SliderParam::CrewPerShip => carrier.d.tuning.crew_per_ship,
-            SliderParam::LaunchRate => carrier.d.tuning.launch_rate,
-            SliderParam::StartPopulation => carrier.d.tuning.start_population,
-            SliderParam::HungerHardship => carrier.d.tuning.hunger_hardship,
-            SliderParam::PartsHardship => carrier.d.tuning.parts_hardship,
-            SliderParam::CrowdHardship => carrier.d.tuning.crowd_hardship,
-            SliderParam::MothershipBuild => carrier.d.tuning.mothership_build_secs,
             SliderParam::GrowRadius => st.grow_radius,
             SliderParam::Crack => st.crack,
             SliderParam::Weight(i) => st.weights[i],
@@ -271,13 +252,6 @@ impl SliderParam {
             SliderParam::FlagshipShips => format!("a flagship counts as {v:.1} ships"),
             SliderParam::Command => format!("{v:.0} escorts a captain commands"),
             SliderParam::CaptainDeath => format!("{:.0}% chance to die with the flagship", v * 100.0),
-            SliderParam::CrewPerShip => format!("{v:.0} people to crew a ship aboard"),
-            SliderParam::LaunchRate => format!("{v:.1} ships launched a second (all working)"),
-            SliderParam::StartPopulation => format!("{v:.0} people at the start (Reset)"),
-            SliderParam::HungerHardship => format!("+{v:.2} hardship when food runs out (× the unmet need)"),
-            SliderParam::PartsHardship => format!("+{v:.2} hardship per hull share left unrepaired (no parts)"),
-            SliderParam::CrowdHardship => format!("+{v:.2} hardship at 100% crowding"),
-            SliderParam::MothershipBuild => format!("{v:.0} s to build a ship aboard (all working)"),
             SliderParam::GrowRadius => format!("{v:.0} px"),
             SliderParam::Crack => format!("{v:.1}"),
             SliderParam::Weight(_) => format!("{v:.1}×"),
@@ -393,8 +367,7 @@ fn slider_sized(parent: &mut ChildSpawnerCommands, title: &str, param: SliderPar
 fn set_slider(param: SliderParam, v: f32, cfg: &mut VoronoiConfig, labs: &mut Labs) {
     let (lo, hi, _) = param.range(cfg);
     let v = v.clamp(lo, hi);
-    let (first, rest) = labs.protos.split_at_mut(1);
-    let (proto, carrier) = (&mut first[0], &mut rest[0]);
+    let proto = &mut labs.protos[0];
     match param {
         SliderParam::Sites => {
             let n = v.round() as usize;
@@ -434,13 +407,6 @@ fn set_slider(param: SliderParam, v: f32, cfg: &mut VoronoiConfig, labs: &mut La
         SliderParam::FlagshipShips => proto.d.tuning.flagship_ships = v,
         SliderParam::Command => proto.d.tuning.command = v,
         SliderParam::CaptainDeath => proto.d.tuning.captain_death = v,
-        SliderParam::CrewPerShip => carrier.d.tuning.crew_per_ship = v,
-        SliderParam::LaunchRate => carrier.d.tuning.launch_rate = v,
-        SliderParam::StartPopulation => carrier.d.tuning.start_population = v,
-        SliderParam::HungerHardship => carrier.d.tuning.hunger_hardship = v,
-        SliderParam::PartsHardship => carrier.d.tuning.parts_hardship = v,
-        SliderParam::CrowdHardship => carrier.d.tuning.crowd_hardship = v,
-        SliderParam::MothershipBuild => carrier.d.tuning.mothership_build_secs = v,
         SliderParam::GrowRadius => {
             labs.state.grow_radius = v;
             if labs.playing == Some(LabId::Grow) {
@@ -552,13 +518,6 @@ pub fn setup_labs(mut commands: Commands, mut images: ResMut<Assets<Image>>, cfg
                         ..default()
                     },
                 ));
-                slider(p, "Crew per ship", SliderParam::CrewPerShip);
-                slider(p, "Launch rate", SliderParam::LaunchRate);
-                slider(p, "Build aboard", SliderParam::MothershipBuild);
-                slider(p, "Start people", SliderParam::StartPopulation);
-                slider(p, "Hardship: hunger", SliderParam::HungerHardship);
-                slider(p, "Hardship: no parts", SliderParam::PartsHardship);
-                slider(p, "Hardship: crowding", SliderParam::CrowdHardship);
             });
         });
     });
