@@ -2,7 +2,7 @@
 //! carries its ships inside and launches them (its wing) only when a
 //! hostile fleet or planet comes near; they dock again when it's calm. Its
 //! people run the rebellion model with legitimacy = morale and hardship from
-//! their provisions: unmet food, hull left unrepaired for want of parts, and
+//! their upkeep: the coin they can't pay for, hull left unrepaired for want of coin, and
 //! crowding (more ships than the people can crew). Morale relaxes toward
 //! what that hardship and the losses and hull damage leave, and victories
 //! lift it. The ones working (not rebelling, not in the brig) crew it: speed,
@@ -13,7 +13,7 @@
 
 use bevy::prelude::Entity;
 
-use super::dominion::{Dominion, FOOD, MAINTENANCE_SECS, Owner, PARTS, SHIP_CAP, Stock, UNREST_SMOOTH_SECS, UNREST_STEP_SECS};
+use super::dominion::{Dominion, MAINTENANCE_SECS, Owner, SHIP_CAP, UNREST_SMOOTH_SECS, UNREST_STEP_SECS};
 use super::rebellion::Rebellion;
 use crate::sim::components::{Division, InDivision, MothershipHull, Order, Pos, Ship, Stores, Supply};
 use crate::voronoi::Vec2;
@@ -59,12 +59,13 @@ pub struct Mothership {
     /// 0..1; it is also the people's legitimacy. It relaxes toward what the
     /// hardship and losses leave.
     pub morale: f32,
-    /// 0..1, from the last maintenance phase: unmet food, unrepaired hull and
+    /// 0..1, from the last maintenance phase: unpaid upkeep, unrepaired hull and
     /// crowding. It is the people's hardship.
     pub hardship: f32,
     /// Smoothed rebel share.
     pub unrest: f32,
-    pub stores: Stock,
+    /// Coin aboard, for upkeep, repairs and building.
+    pub stores: f32,
     /// Ships aboard.
     pub carried: u32,
     /// Progress toward the next ship built aboard, 0..1.
@@ -134,7 +135,7 @@ impl Dominion {
             morale: 1.0,
             hardship: 0.0,
             unrest: 0.0,
-            stores: t.mothership_cap.map(|v| v * 0.5),
+            stores: t.mothership_cap * 0.5,
             carried,
             build: 0.0,
             launch: 0.0,
@@ -177,10 +178,10 @@ impl Dominion {
             let Some(d) = self.world.get::<InDivision>(e).map(|d| d.0) else { continue };
             let m = &mut self.motherships[mi];
             if let Some(s) = self.world.get::<Stores>(e) {
-                (0..3).for_each(|k| m.stores[k] = (m.stores[k] + s.0[k]).min(cap[k]));
+                m.stores = (m.stores + s.0).min(cap);
             }
             if let Some(s) = self.world.get::<Supply>(e) {
-                (0..3).for_each(|k| m.stores[k] = (m.stores[k] + s.0[k]).min(cap[k]));
+                m.stores = (m.stores + s.0).min(cap);
             } else {
                 m.carried += 1;
             }
@@ -339,8 +340,8 @@ impl Dominion {
         let division = self.fleets[fi].division;
         let Some(e) = crate::sim::add_ship(&mut self.world, division, at / unit) else { return };
         let m = &mut self.motherships[mi];
-        let stores: Stock = std::array::from_fn(|k| SHIP_CAP[k].min(m.stores[k]));
-        (0..3).for_each(|k| m.stores[k] -= stores[k]);
+        let stores = SHIP_CAP.min(m.stores);
+        m.stores -= stores;
         m.carried -= 1;
         m.wing_expected += 1;
         self.world.entity_mut(e).insert(Stores(stores));
@@ -372,7 +373,7 @@ impl Dominion {
         for &e in &close {
             let m = &mut self.motherships[mi];
             if let Some(s) = self.world.get::<Stores>(e) {
-                (0..3).for_each(|k| m.stores[k] = (m.stores[k] + s.0[k]).min(cap[k]));
+                m.stores = (m.stores + s.0).min(cap);
             }
             m.carried += 1;
             m.wing_expected = m.wing_expected.saturating_sub(1);
@@ -412,10 +413,10 @@ impl Dominion {
         log.truncate(LOG_LINES);
     }
 
-    /// The maintenance phase for motherships: stores from a friendly planet
-    /// and from supply ships that joined; the people eat, grow or starve;
-    /// hull damage kills people and is repaired with parts; ships are built
-    /// aboard; morale moves; speed follows the workers.
+    /// The maintenance phase for motherships: coin from a friendly planet
+    /// and from supply ships that joined; the people's upkeep is paid, or
+    /// they go hungry; hull damage kills people and is repaired with coin;
+    /// ships are built aboard; morale moves; speed follows the workers.
     pub(crate) fn maintain_motherships(&mut self) {
         let t = self.tuning;
         for mi in 0..self.motherships.len() {
@@ -427,11 +428,9 @@ impl Dominion {
             let pos = self.fleets[fi].pos;
             // Stores: the planet it rests at, then supply ships that joined.
             if let Some(pi) = self.friendly_planet(owner, pos) {
-                for k in 0..3 {
-                    let take = (t.mothership_cap[k] - self.motherships[mi].stores[k]).max(0.0).min(self.planets[pi].stock[k]);
-                    self.planets[pi].stock[k] -= take;
-                    self.motherships[mi].stores[k] += take;
-                }
+                let take = (t.mothership_cap - self.motherships[mi].stores).max(0.0).min(self.planets[pi].stock);
+                self.planets[pi].stock -= take;
+                self.motherships[mi].stores += take;
             }
             let supply: Vec<Entity> =
                 self.fleets[fi].ship_ids.iter().zip(&self.fleets[fi].is_supply).filter(|(_, s)| **s).map(|(e, _)| *e).collect();
@@ -441,23 +440,23 @@ impl Dominion {
             }
             let m = &mut self.motherships[mi];
             let working = m.working();
-            // Food.
+            // Upkeep: the people cost coin each phase.
             let pop = m.people.population();
-            let need = pop as f32 * t.food_per_person;
-            let food_gap = if need > 0.0 { ((need - m.stores[FOOD]) / need).clamp(0.0, 1.0) } else { 0.0 };
-            let starving = m.stores[FOOD] < need;
-            m.stores[FOOD] = (m.stores[FOOD] - need).max(0.0);
+            let need = pop as f32 * t.upkeep_per_person;
+            let unpaid_gap = if need > 0.0 { ((need - m.stores) / need).clamp(0.0, 1.0) } else { 0.0 };
+            let starving = m.stores < need;
+            m.stores = (m.stores - need).max(0.0);
             let mut hungry = 0;
             if starving {
                 let dead = ((pop as f32 * 0.03).ceil() as usize).min(pop);
                 m.people.remove_people(dead);
                 m.starved += dead as u32;
                 hungry = dead;
-            } else if m.stores[FOOD] > t.mothership_cap[FOOD] * 0.5 && pop < t.max_population as usize {
+            } else if m.stores > t.mothership_cap * 0.5 && pop < t.max_population as usize {
                 let grow = ((pop as f32 * 0.02).ceil() as usize).min(t.max_population as usize - pop);
                 m.people.add_people(grow);
             }
-            // Hull: damage kills people and shakes morale; parts repair it.
+            // Hull: damage kills people and shakes morale; coin repairs it.
             let (hull, max) = self.world.get::<Ship>(ship).map_or((0.0, 1.0), |s| (s.hull, s.max_hull));
             let m = &mut self.motherships[mi];
             let damage = ((m.hull_seen - hull) / max).max(0.0);
@@ -467,10 +466,10 @@ impl Dominion {
                 battle = ((pop as f32 * damage).round() as usize).min(pop);
                 m.people.remove_people(battle);
             }
-            let fix = (max - hull).max(0.0).min(m.stores[PARTS] * t.hull_per_part * working);
-            m.stores[PARTS] -= if t.hull_per_part > 0.0 { fix / t.hull_per_part } else { 0.0 };
+            let fix = (max - hull).max(0.0).min(m.stores * t.hull_per_coin * working);
+            m.stores -= if t.hull_per_coin > 0.0 { fix / t.hull_per_coin } else { 0.0 };
             let hull = hull + fix;
-            let parts_gap = ((max - hull) / max.max(1e-6)).clamp(0.0, 1.0);
+            let repair_gap = ((max - hull) / max.max(1e-6)).clamp(0.0, 1.0);
             m.hull_seen = hull;
             if let Some(mut s) = self.world.get_mut::<Ship>(ship) {
                 s.hull = hull;
@@ -479,18 +478,18 @@ impl Dominion {
             let m = &mut self.motherships[mi];
             m.build += MAINTENANCE_SECS / t.mothership_build_secs.max(0.1) * working;
             while m.build >= 1.0 {
-                if m.stores[PARTS] < t.ship_cost {
+                if m.stores < t.ship_cost {
                     m.build = 1.0;
                     break;
                 }
-                m.stores[PARTS] -= t.ship_cost;
+                m.stores -= t.ship_cost;
                 m.carried += 1;
                 m.build -= 1.0;
             }
-            // Hardship from provisions and crowding; legitimacy (morale) relaxes
+            // Hardship from unpaid upkeep, repairs and crowding; legitimacy (morale) relaxes
             // toward what that and the losses leave, and victories lift it.
             let crowding = m.crowding(t.crew_per_ship).min(1.0);
-            m.hardship = (t.hunger_hardship * food_gap + t.parts_hardship * parts_gap + t.crowd_hardship * crowding).clamp(0.0, 1.0);
+            m.hardship = (t.hunger_hardship * unpaid_gap + t.repair_hardship * repair_gap + t.crowd_hardship * crowding).clamp(0.0, 1.0);
             let target = (1.0 - m.hardship - m.lost as f32 * t.morale_loss - damage * t.morale_damage).clamp(0.0, 1.0);
             let relax = (MAINTENANCE_SECS / UNREST_SMOOTH_SECS).min(1.0);
             let morale = m.morale + (target - m.morale) * relax + m.captures as f32 * t.morale_capture + m.kills as f32 * t.morale_kill;

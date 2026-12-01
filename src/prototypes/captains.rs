@@ -10,13 +10,13 @@ use crate::voronoi::rng::ParkMiller;
 pub enum Skill {
     /// +50% command capacity.
     Commander,
-    /// Repairs need half the parts; damaged ships break up half as often.
+    /// Repairs need half the coin; damaged ships break up half as often.
     Engineer,
-    /// Ships eat 30% less food and desert half as often.
+    /// Ships desert half as often.
     Quartermaster,
     /// +25% rate of fire.
     Gunner,
-    /// Shots use half the ammo.
+    /// Its ships pay half the upkeep.
     Sharpshooter,
     /// +25% speed.
     Navigator,
@@ -66,10 +66,10 @@ impl Skill {
     pub fn blurb(self) -> &'static str {
         match self {
             Skill::Commander => "+50% ships commanded",
-            Skill::Engineer => "repairs with half the parts, fewer wrecks",
-            Skill::Quartermaster => "30% less food, half the desertion",
+            Skill::Engineer => "repairs with half the coin, fewer wrecks",
+            Skill::Quartermaster => "half the desertion",
             Skill::Gunner => "+25% rate of fire",
-            Skill::Sharpshooter => "shots use half the ammo",
+            Skill::Sharpshooter => "its ships pay half the upkeep",
             Skill::Navigator => "+25% speed",
             Skill::Inspiring => "half the shock from shortages, crowding and losing the flagship",
             Skill::Governor => "ships count double as cops",

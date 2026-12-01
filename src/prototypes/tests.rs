@@ -41,11 +41,10 @@ fn duel(a: (Owner, Vec2, f32, u32), b: (Owner, Vec2, f32, u32)) -> (Dominion, u3
     d.clear_fleets();
     for p in &mut d.planets {
         p.value = 0;
-        p.stock = [0.0; 3];
+        p.stock = 0.0;
     }
-    // Combat only: supplies never run out, captains command any number.
-    d.tuning.ammo_per_shot = 0.0;
-    d.tuning.food_per_phase = 0.0;
+    // Combat only: nobody runs short of coin, and captains command any number.
+    d.tuning.upkeep = 0.0;
     d.tuning.command = 1000.0;
     let ia = captained(&mut d, a.0, a.1, a.2, a.3);
     let ib = captained(&mut d, b.0, b.1, b.2, b.3);
@@ -71,11 +70,11 @@ const BLUE: Owner = Owner::Side(0);
 const RED: Owner = Owner::Side(1);
 const WEST: f32 = std::f32::consts::PI;
 
-/// Sets what every combat ship of a fleet carries.
-fn set_stores(d: &mut Dominion, id: u32, per_ship: Stock) {
+/// Sets the coin every combat ship of a fleet carries.
+fn set_stores(d: &mut Dominion, id: u32, coin: f32) {
     for e in d.fleet(id).unwrap().ship_ids.clone() {
         if let Some(mut s) = d.world.get_mut::<Stores>(e) {
-            s.0 = per_ship;
+            s.0 = coin;
         }
     }
 }
@@ -108,7 +107,6 @@ fn the_world_starts_with_home_planets_fleets_and_garrisons() {
     for (side, n) in ships.iter().enumerate() {
         let home = d.planets.iter().find(|p| p.owner == Owner::Side(side)).unwrap();
         assert_eq!(home.value, MAX_PLANET_SIZE);
-        assert_eq!(home.produces, [AMMO, FOOD, PARTS]);
         // Each start fleet: escorts plus the captain's flagship.
         assert_eq!(*n, 3 * (START_SHIPS + 1) + home.value);
     }
@@ -159,7 +157,7 @@ fn independents_never_take_orders_and_cap_their_garrison() {
 fn fleets_move_at_the_set_speed_along_a_highway_and_stop_there() {
     let mut d = world();
     d.clear_fleets();
-    d.tuning.food_per_phase = 0.0;
+    d.tuning.upkeep = 0.0;
     let (from, to) = long_road(&d);
     let a = captained(&mut d, BLUE, from, (to - from).to_angle(), 10);
     assert!(d.order_move(a, to));
@@ -176,7 +174,7 @@ fn fleets_move_at_the_set_speed_along_a_highway_and_stop_there() {
 fn fleets_only_travel_on_highways() {
     let mut d = world();
     d.clear_fleets();
-    d.tuning.food_per_phase = 0.0;
+    d.tuning.upkeep = 0.0;
     let home = d.planets.iter().position(|p| p.owner == BLUE).unwrap();
     let far = d.planets.iter().position(|p| p.owner == RED).unwrap();
     let at = d.planets[home].pos;
@@ -409,32 +407,30 @@ fn economy() -> (Dominion, usize) {
 fn a_planet_runs_out_of_its_reserve() {
     let (mut d, home) = economy();
     d.tuning.ship_cost = 1e6;
-    d.planets[home].produces = [AMMO, FOOD, PARTS];
-    d.planets[home].stock = [0.0; 3];
+    d.planets[home].stock = 0.0;
     // Size 2 would make 16 in 10 s at the default rate; only 4 is in the ground.
     d.planets[home].reserve = 4.0;
     d.step(10.0);
-    let made: f32 = d.planets[home].stock.iter().sum();
+    let made = d.planets[home].stock;
     assert!((made - 4.0).abs() < 0.05, "{made}");
     assert_eq!(d.planets[home].reserve, 0.0);
     d.step(10.0);
-    let after: f32 = d.planets[home].stock.iter().sum();
+    let after = d.planets[home].stock;
     assert!((after - made).abs() < 1e-3, "an empty planet makes nothing");
 }
 
 #[test]
-fn planets_make_their_kinds_at_their_tax_share() {
+fn planets_make_coin_at_their_tax_share() {
     let (mut d, home) = economy();
     d.tuning.ship_cost = 1e6;
-    d.planets[home].produces = [AMMO, FOOD, PARTS];
-    d.planets[home].stock = [0.0; 3];
+    d.planets[home].stock = 0.0;
     d.step(10.0);
-    // Size 2: one point of ammo, one of food; income 4 × tax 0.2 a second.
+    // Size 2: two points of size, income 4 × tax 0.2 each a second: 16 in 10 s.
     let s = d.planets[home].stock;
-    assert!((s[AMMO] - 8.0).abs() < 0.1 && (s[FOOD] - 8.0).abs() < 0.1 && s[PARTS] == 0.0, "{s:?}");
+    assert!((s - 16.0).abs() < 0.1, "{s}");
     // Strikes take their share.
     d.planets[home].unrest = 0.5;
-    assert!((d.planet_income(BLUE)[AMMO] - 0.4).abs() < 1e-4);
+    assert!((d.planet_income(BLUE) - 0.8).abs() < 1e-4);
     d.set_tax(home, 2.0);
     assert_eq!(d.planets[home].tax, MAX_TAX);
 }
@@ -456,7 +452,7 @@ fn an_unguarded_overtaxed_planet_revolts() {
 }
 
 #[test]
-fn a_revolted_planet_builds_its_garrison_from_parts() {
+fn a_revolted_planet_builds_its_garrison_from_coin() {
     let (mut d, home) = economy();
     d.rebellion = Default::default();
     d.tuning.income = 0.0;
@@ -464,15 +460,14 @@ fn a_revolted_planet_builds_its_garrison_from_parts() {
     d.planets[home].home_of = None;
     d.planets[home].owner = Owner::Independent;
     d.planets[home].value = 2;
-    d.planets[home].produces = [AMMO, FOOD, FOOD];
-    d.planets[home].stock = [0.0, 0.0, 20.0];
-    // Size 2 builds about 4 ships in 31 s from 20 parts at 5 each. New ships
+    d.planets[home].stock = 20.0;
+    // Size 2 builds about 4 ships in 31 s from 20 coin at 5 each. New ships
     // are equipped from the stock at maintenance, so the count can be a little
     // lower; the planet must stop short of a ship it can't pay for.
     d.step(31.0);
     let built: u32 = d.fleets.iter().filter(|f| f.home == Some(home) && f.owner == Owner::Independent).map(|f| f.ships).sum();
     assert!((2..=4).contains(&built), "built {built}");
-    assert!(d.planets[home].stock[PARTS] < 5.0, "{:?}", d.planets[home].stock);
+    assert!(d.planets[home].stock < 5.0, "{:?}", d.planets[home].stock);
 }
 
 #[test]
@@ -521,15 +516,18 @@ fn a_garrisoned_planet_at_a_fair_tax_stays_calm() {
 }
 
 #[test]
-fn hungry_ships_desert_and_shake_the_fleet() {
+fn ships_that_cannot_pay_upkeep_desert_and_become_bandits() {
     let (mut d, _) = economy();
     d.tuning.desert_chance = 1.0;
     let (from, _) = long_road(&d);
     let id = d.add_fleet(BLUE, from + Vec2::new(0.0, 60.0), 0.0, 20, None);
-    set_stores(&mut d, id, [10.0, 0.0, 2.0]);
+    // No coin anywhere near: every ship's upkeep goes unpaid.
+    set_stores(&mut d, id, 0.0);
     d.step(MAINTENANCE_SECS + 0.05);
     assert!(ships(&d, id) < 20, "nobody deserted");
     assert!(d.deserted[0] > 0);
+    let bandits: u32 = d.fleets.iter().filter(|f| f.owner == Owner::Independent).map(|f| f.ships).sum();
+    assert!(bandits > 0, "the deserters formed no band");
     let e = d.fleet(id).map(|f| f.division);
     if let Some(div) = e.and_then(|e| d.world.get::<crate::sim::components::Division>(e)) {
         assert!(div.shock > 0.0);
@@ -537,37 +535,33 @@ fn hungry_ships_desert_and_shake_the_fleet() {
 }
 
 #[test]
-fn ships_without_ammo_cannot_fire() {
+fn shots_cost_nothing_so_ships_with_no_coin_still_fight() {
     let (mut d, a, b) = duel((BLUE, Vec2::new(300.0, 200.0), 0.0, 30), (RED, Vec2::new(325.0, 200.0), WEST, 30));
-    d.tuning.ammo_per_shot = 0.1;
-    set_stores(&mut d, a, [10.0, 3.0, 2.0]);
-    set_stores(&mut d, b, [0.0, 3.0, 2.0]);
+    set_stores(&mut d, a, 10.0);
+    set_stores(&mut d, b, 0.0);
     d.step(20.0);
-    assert!(!d.shots.is_empty());
-    assert!(d.shots.iter().all(|s| s.2 == 0), "Red fired with no ammo");
-    assert!(ships(&d, b) < 30);
-    assert_eq!(ships(&d, a), 30);
-    // Blue spent some.
-    let (stores, _) = d.fleet_stores(d.fleet(a).unwrap());
-    assert!(stores[AMMO] < 300.0);
+    assert!(ships(&d, b) < 30, "Red did not fight with no coin");
 }
 
 #[test]
-fn parts_repair_ships_and_without_them_damaged_ships_break_up() {
+fn coin_repairs_ships_and_without_it_damaged_ships_break_up() {
     let (mut d, _) = economy();
-    d.tuning.food_per_phase = 0.0;
+    d.tuning.upkeep = 0.0;
     let (from, _) = long_road(&d);
     let id = d.add_fleet(BLUE, from + Vec2::new(0.0, 60.0), 0.0, 10, None);
+    set_stores(&mut d, id, 10.0);
     for mut s in d.world.query::<&mut Ship>().iter_mut(&mut d.world) {
         s.hull = 3.0;
     }
-    // 10 ships × 2 parts × 2.5 hull: every ship mended (2 hull points each).
+    let missing: f32 = d.world.query::<&Ship>().iter(&d.world).map(|s| s.max_hull - s.hull).sum();
+    // Every ship mended, and the repairs cost coin at hull_per_coin a coin.
     d.step(MAINTENANCE_SECS + 0.05);
     assert!(d.world.query::<&Ship>().iter(&d.world).all(|s| s.hull == s.max_hull));
     let (stores, _) = d.fleet_stores(d.fleet(id).unwrap());
-    assert!((stores[PARTS] - 12.0).abs() < 0.01, "{stores:?}");
-    // No parts and badly hurt: they break up.
-    set_stores(&mut d, id, [10.0, 3.0, 0.0]);
+    let spent = 100.0 - stores;
+    assert!((spent - missing / d.tuning.hull_per_coin).abs() < 0.01, "spent {spent} to mend {missing}");
+    // No coin and badly hurt: they break up.
+    set_stores(&mut d, id, 0.0);
     for mut s in d.world.query::<&mut Ship>().iter_mut(&mut d.world) {
         s.hull = 0.5;
     }
@@ -577,50 +571,52 @@ fn parts_repair_ships_and_without_them_damaged_ships_break_up() {
 }
 
 #[test]
-fn a_fleet_in_need_gets_one_convoy_per_kind_that_joins_and_is_used_up() {
+fn a_fleet_in_need_gets_a_convoy_of_coin_that_joins_and_is_used_up() {
     let (mut d, home) = economy();
     no_independents(&mut d);
     d.tuning.ship_cost = 1e6;
-    // Enough for one supply ship of each kind, and no more coming.
+    // No income: the planet's 20 coin is one load, and no more is coming.
     d.tuning.income = 0.0;
-    d.planets[home].stock = [10.0; 3];
+    d.planets[home].stock = 20.0;
     let start = d.planets[home].pos;
     let far = farthest_neighbour(&d, home);
     let at = d.planets[home].pos + (d.planets[far].pos - start) * 0.6;
     let id = d.add_fleet(BLUE, at, 0.0, 6, None);
-    set_stores(&mut d, id, [1.0, 1.0, 0.0]);
+    set_stores(&mut d, id, 1.0);
     d.step(MAINTENANCE_SECS + 0.05);
-    assert_eq!(d.convoys_sent[0], 3);
+    assert_eq!(d.convoys_sent[0], 1);
     let convoys: Vec<&Fleet> = d.fleets.iter().filter(|f| f.joining == Some(id)).collect();
-    assert_eq!(convoys.len(), 3);
-    for c in &convoys {
-        let (_, cargo) = d.fleet_stores(c);
-        assert_eq!(cargo.iter().filter(|v| **v > 0.0).count(), 1, "one kind a ship: {cargo:?}");
-    }
-    assert!(d.planets[home].stock.iter().sum::<f32>() < 0.01, "all loaded");
+    assert_eq!(convoys.len(), 1);
+    let (_, cargo) = d.fleet_stores(convoys[0]);
+    assert!((cargo - 20.0).abs() < 1e-3, "{cargo}");
+    assert!(d.planets[home].stock < 0.01, "all loaded");
     // They travel the highway and join (and may unload at once).
-    let mut seen = 0;
+    // The coin the fleet holds, its own and its convoy's (the phase may draw
+    // the convoy in between two samples).
+    let mut seen = 0.0_f32;
     for _ in 0..600 {
         d.step(0.05);
-        seen = seen.max(d.fleet(id).unwrap().supply);
+        let (stores, cargo) = d.fleet_stores(d.fleet(id).unwrap());
+        seen = seen.max(stores + cargo);
         if !d.fleets.iter().any(|f| f.joining == Some(id)) {
             break;
         }
     }
-    assert!(seen >= 1, "no convoy ever joined");
+    assert!(seen > 6.0 + 10.0, "no convoy's coin ever reached the fleet: {seen}");
     assert!(!d.fleets.iter().any(|f| f.joining == Some(id)), "convoys still under way");
-    // Their cargo is used up by the next phase.
+    // Their cargo is drawn into the fleet by the next phase.
     d.step(MAINTENANCE_SECS + 0.05);
     let f = d.fleet(id).unwrap();
     let (stores, _) = d.fleet_stores(f);
-    assert!(stores[AMMO] > 10.0 && stores[FOOD] > 6.0 && stores[PARTS] > 9.0, "{stores:?}");
+    // The convoy's 20 coin was drawn in, less upkeep for the phases since.
+    assert!(stores > 10.0, "{stores}");
     assert_eq!(f.supply, 0, "the empty supply ships are used up");
 }
 
 #[test]
 fn a_convoy_goes_through_enemy_cells() {
     let (mut d, home) = economy();
-    d.tuning.food_per_phase = 0.0;
+    d.tuning.upkeep = 0.0;
     let far = nearest_neighbour(&d, home);
     let (a, b) = (d.planets[home].pos, d.planets[far].pos);
     let target = d.add_fleet(BLUE, b, 0.0, 6, None);
@@ -628,7 +624,7 @@ fn a_convoy_goes_through_enemy_cells() {
     // route runs through the map's junctions, and any closer its guns cut the convoy down.
     let mid = a + (b - a) * 0.5;
     let red = d.add_fleet(RED, mid + (b - a).perp().normalize() * 80.0, 0.0, 60, None);
-    let convoy = d.add_convoy(BLUE, a, [10.0, 0.0, 0.0], Some(target));
+    let convoy = d.add_convoy(BLUE, a, 10.0, Some(target));
     // Cells don't stop supply: it passes the Red fleet and joins. The route
     // runs through the map's junctions, so it takes a little over 30 s.
     for _ in 0..200 {
@@ -645,7 +641,7 @@ fn a_convoy_goes_through_enemy_cells() {
 #[test]
 fn supply_ships_trail_their_fleet_and_can_be_shot() {
     let (mut d, a, b) = duel((BLUE, Vec2::new(300.0, 200.0), 0.0, 10), (RED, Vec2::new(500.0, 200.0), WEST, 30));
-    assert!(d.add_supply_ship(a, [5.0; 3]));
+    assert!(d.add_supply_ship(a, 5.0));
     d.step(6.0);
     let f = d.fleet(a).unwrap();
     let k = f.is_supply.iter().position(|s| *s).unwrap();
@@ -653,7 +649,7 @@ fn supply_ships_trail_their_fleet_and_can_be_shot() {
     assert!(behind < 0.0 && behind > -d.range(), "close behind: {behind}");
     assert!(d.world.get::<Supply>(f.ship_ids[k]).is_some());
     // A lone supply ship next to an enemy fleet gets shot down.
-    let lone = d.add_convoy(BLUE, d.fleet(b).unwrap().pos + Vec2::new(-18.0, 0.0), [5.0; 3], None);
+    let lone = d.add_convoy(BLUE, d.fleet(b).unwrap().pos + Vec2::new(-18.0, 0.0), 5.0, None);
     assert_eq!(d.fleet(lone).unwrap().supply, 1);
     d.step(30.0);
     assert!(d.fleet(lone).is_none(), "the supply ship survived");
@@ -676,7 +672,7 @@ fn one_whole_fleet_selected_just_moves() {
 fn captains_travel_apart_and_never_merge() {
     let mut d = world();
     d.clear_fleets();
-    d.tuning.food_per_phase = 0.0;
+    d.tuning.upkeep = 0.0;
     let home = d.planets.iter().position(|p| p.owner == BLUE).unwrap();
     let ns = d.links[home].clone();
     let (p1, p2) = (d.planets[ns[0]].pos, d.planets[ns[1]].pos);
@@ -695,7 +691,7 @@ fn captains_travel_apart_and_never_merge() {
 #[test]
 fn ships_without_a_captain_move_or_join_a_captain_nearby() {
     let (mut d, home) = economy();
-    d.tuning.food_per_phase = 0.0;
+    d.tuning.upkeep = 0.0;
     d.tuning.ship_cost = 1e6;
     let at = d.planets[home].pos;
     let garrison = d.add_fleet(BLUE, at, 0.0, 6, Some(home));
@@ -746,7 +742,7 @@ fn a_mixed_selection_only_moves_one_owner_and_never_independents() {
 #[test]
 fn a_flagship_counts_as_several_ships() {
     let (mut d, home) = economy();
-    d.tuning.food_per_phase = 0.0;
+    d.tuning.upkeep = 0.0;
     let at = d.planets[home].pos;
     let id = captained(&mut d, BLUE, at, 0.0, 5);
     let f = d.fleet(id).unwrap().clone();
@@ -758,14 +754,14 @@ fn a_flagship_counts_as_several_ships() {
     d.step(MAINTENANCE_SECS + 0.05);
     let s = d.world.get::<Stores>(flag).unwrap().0;
     let other = d.world.get::<Stores>(*ids(&d, id).iter().find(|e| **e != flag && d.world.get::<Stores>(**e).is_some()).unwrap()).unwrap().0;
-    assert!((s[AMMO] - other[AMMO] * d.tuning.flagship_ships).abs() < 0.01, "{s:?} {other:?}");
+    assert!((s - other * d.tuning.flagship_ships).abs() < 0.01, "{s} {other}");
     assert_eq!(d.world.get::<Ship>(flag).unwrap().max_hull, d.battle.hull * d.tuning.flagship_ships);
 }
 
 #[test]
 fn over_capacity_shakes_and_slows_a_fleet() {
     let (mut d, _) = economy();
-    d.tuning.food_per_phase = 0.0;
+    d.tuning.upkeep = 0.0;
     let (from, _) = long_road(&d);
     let id = captained(&mut d, BLUE, from + Vec2::new(0.0, 60.0), 0.0, 21);
     let e = d.fleet(id).unwrap().division;
@@ -783,7 +779,7 @@ fn over_capacity_shakes_and_slows_a_fleet() {
 fn a_lost_flagship_kills_its_captain_or_sends_them_home() {
     for death in [1.0, 0.0] {
         let (mut d, home) = economy();
-        d.tuning.food_per_phase = 0.0;
+        d.tuning.upkeep = 0.0;
         d.tuning.captain_death = death;
         d.tuning.captain_return = 5.0;
         let (from, _) = long_road(&d);
@@ -812,7 +808,7 @@ fn a_lost_flagship_kills_its_captain_or_sends_them_home() {
 #[test]
 fn skills_change_the_rules() {
     let (mut d, home) = economy();
-    d.tuning.food_per_phase = 0.0;
+    d.tuning.upkeep = 0.0;
     let at = d.planets[home].pos;
     d.planets[home].home_of = None;
     // Governor: ships count double as cops.
@@ -833,23 +829,21 @@ fn skills_change_the_rules() {
 }
 
 #[test]
-fn a_sharpshooter_spends_half_the_ammo() {
-    // Each shot spends from the shooter's own stores: a Sharpshooter's half.
-    let mut per_shot = Vec::new();
+fn a_sharpshooters_ships_pay_half_the_upkeep() {
+    let mut spent = Vec::new();
     for skill in [Skill::Survivor, Skill::Sharpshooter] {
-        let (mut d, a, _b) = duel((BLUE, Vec2::new(300.0, 200.0), 0.0, 10), (RED, Vec2::new(325.0, 200.0), WEST, 30));
-        d.tuning.ammo_per_shot = 0.1;
-        let cid = d.fleet(a).unwrap().captain.unwrap();
-        d.captains.iter_mut().find(|c| c.id == cid).unwrap().skill = skill;
-        set_stores(&mut d, a, [10.0, 3.0, 2.0]);
-        let shooter = d.fleet(a).unwrap().ship_ids[0];
-        let before = d.world.get::<Stores>(shooter).unwrap().0[AMMO];
-        d.spend_ammo(shooter);
-        let after = d.world.get::<Stores>(shooter).unwrap().0[AMMO];
-        per_shot.push(before - after);
+        let (mut d, home) = economy();
+        d.tuning.income = 0.0;
+        d.planets[home].stock = 0.0;
+        let at = d.planets[home].pos;
+        let id = captained_with(&mut d, BLUE, at, 0.0, 4, skill);
+        set_stores(&mut d, id, 10.0);
+        d.step(MAINTENANCE_SECS + 0.05);
+        let (stores, _) = d.fleet_stores(d.fleet(id).unwrap());
+        spent.push(40.0 - stores);
     }
-    assert!((per_shot[0] - 0.1).abs() < 1e-4, "{per_shot:?}");
-    assert!((per_shot[1] - 0.05).abs() < 1e-4, "{per_shot:?}");
+    assert!(spent[0] > 0.0, "{spent:?}");
+    assert!((spent[1] - spent[0] / 2.0).abs() < 0.01, "{spent:?}");
 }
 
 #[test]
@@ -858,7 +852,7 @@ fn a_conqueror_takes_planets_twice_as_fast() {
     let (i, p) = d.planets.iter().enumerate().find(|(_, p)| matches!(p.owner, Owner::Independent)).map(|(i, p)| (i, *p)).unwrap();
     d.fleets.retain(|f| f.home != Some(i));
     d.clear_fleets();
-    d.tuning.food_per_phase = 0.0;
+    d.tuning.upkeep = 0.0;
     captained_with(&mut d, BLUE, p.pos, 0.0, 5, Skill::Conqueror);
     d.step(HOLD_SECS * 0.5 + 0.2);
     assert_eq!(d.planets[i].owner, BLUE);
@@ -904,7 +898,7 @@ fn a_mothership_builds_ships_aboard_from_parts() {
     let mut d = carrier_world();
     no_independents(&mut d);
     let i = d.motherships.iter().position(|m| m.owner == BLUE).unwrap();
-    d.motherships[i].stores[PARTS] = 50.0;
+    d.motherships[i].stores = 50.0;
     let before = d.motherships[i].carried;
     d.tuning.mothership_build_secs = 5.0;
     d.step(3.0 * MAINTENANCE_SECS + 0.1);
@@ -914,7 +908,7 @@ fn a_mothership_builds_ships_aboard_from_parts() {
 #[test]
 fn a_mothership_launches_at_a_threat_and_docks_when_it_is_gone() {
     let mut d = carrier_world();
-    d.tuning.food_per_phase = 0.0;
+    d.tuning.upkeep_per_person = 0.0;
     let m = blue_mother(&d);
     let at = d.fleet(m.fleet).unwrap().pos;
     let red = d.add_fleet(RED, at + Vec2::new(70.0, 0.0), WEST, 4, None);
@@ -936,11 +930,10 @@ fn shortages_and_crowding_cost_morale_and_low_morale_breeds_rebels() {
     let mut d = carrier_world();
     let i = d.motherships.iter().position(|m| m.owner == BLUE).unwrap();
     // Empty stores (and a home planet with none to give), too many ships to crew.
-    d.motherships[i].stores = [0.0; 3];
+    d.motherships[i].stores = 0.0;
     d.motherships[i].carried = 60;
     let home = d.planets.iter().position(|p| p.owner == BLUE).unwrap();
-    d.planets[home].stock = [0.0; 3];
-    d.planets[home].produces = [AMMO; 3];
+    d.planets[home].stock = 0.0;
     d.planets[home].value = 0;
     d.step(MAINTENANCE_SECS + 0.1);
     let m = &d.motherships[i];
@@ -954,14 +947,13 @@ fn shortages_and_crowding_cost_morale_and_low_morale_breeds_rebels() {
     assert!(d.motherships[i].people.active_share() > 0.1);
 }
 
-/// Mothership `i` with no food: its own stores empty, and its home planet
+/// Mothership `i` with no coin: its own stores empty, and its home planet
 /// has none to give (and makes nothing). Its ships aboard stay (they are
 /// its cops).
 fn starve(d: &mut Dominion, i: usize) {
-    d.motherships[i].stores[FOOD] = 0.0;
+    d.motherships[i].stores = 0.0;
     let home = d.planets.iter().position(|p| p.owner == d.motherships[i].owner).unwrap();
-    d.planets[home].stock = [0.0; 3];
-    d.planets[home].produces = [AMMO; 3];
+    d.planets[home].stock = 0.0;
     d.planets[home].value = 0;
 }
 
@@ -984,14 +976,14 @@ fn starving_costs_morale_and_people_but_a_fed_mothership_stays_calm() {
 }
 
 #[test]
-fn restocked_food_lifts_morale_back_up() {
+fn restocked_coin_lifts_morale_back_up() {
     let mut d = carrier_world();
     let i = d.motherships.iter().position(|m| m.owner == BLUE).unwrap();
     starve(&mut d, i);
     d.step(2.0 * MAINTENANCE_SECS + 0.1);
     let low = d.motherships[i].morale;
     assert!(d.motherships[i].hardship > 0.5 && low < 0.9, "hardship {}, morale {low}", d.motherships[i].hardship);
-    d.motherships[i].stores[FOOD] = d.tuning.mothership_cap[FOOD];
+    d.motherships[i].stores = d.tuning.mothership_cap;
     d.step(3.0 * MAINTENANCE_SECS + 0.1);
     let m = &d.motherships[i];
     assert_eq!(m.hardship, 0.0);
@@ -1023,7 +1015,7 @@ fn past_the_revolt_share_the_rebels_leave_in_escape_pods() {
 #[test]
 fn ships_out_fighting_still_keep_order_aboard() {
     let mut d = carrier_world();
-    d.tuning.food_per_phase = 0.0;
+    d.tuning.upkeep_per_person = 0.0;
     let m = blue_mother(&d);
     let at = d.fleet(m.fleet).unwrap().pos;
     d.add_fleet(RED, at + Vec2::new(70.0, 0.0), WEST, 30, None);
@@ -1237,6 +1229,8 @@ mod escort_tests {
     #[test]
     fn followers_settle_in_tight_slots_ahead_of_the_flagship() {
         let (mut d, mut es) = start();
+        // Their own garrisons would attack the followers; this is about the formation.
+        no_independents(&mut d);
         for _ in 0..3 {
             es.start_pulse();
             pulse_out(&d, &mut es);

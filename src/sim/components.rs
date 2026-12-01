@@ -43,11 +43,11 @@ pub struct Weapon {
     pub aim: Option<Vec2>,
 }
 
-/// A supply ship (prototype01): carries cargo (ammo, food, parts), never
+/// A supply ship (prototype01): carries coin, never
 /// fires, and trails its division at a distance instead of taking a
 /// formation slot. Enemies can still shoot it.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
-pub struct Supply(pub [f32; 3]);
+pub struct Supply(pub f32);
 
 /// A captain's flagship (prototype01), by captain id. Unlike
 /// [`FleetFlagship`], losing it shakes only its own fleet.
@@ -59,9 +59,9 @@ pub struct Flagship(pub u32);
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MothershipHull(pub u32);
 
-/// What a combat ship carries for itself (prototype01): ammo, food, parts.
+/// The coin a combat ship carries for itself to pay its upkeep (prototype01).
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
-pub struct Stores(pub [f32; 3]);
+pub struct Stores(pub f32);
 
 /// The fleet commander's ship. Losing it shakes the whole fleet.
 #[derive(Component, Clone, Copy, Debug)]

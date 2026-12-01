@@ -11,15 +11,16 @@
 //! and ships don't change them. Highways are the Delaunay edges between
 //! planets; fleets only travel along them.
 //!
-//! Supply: three resources, ammo, food and parts, with no global purse.
-//! Each point of a planet's size produces one kind (its icons) into the
-//! planet's stock, at income × tax, extracted from the planet's reserve (a
-//! finite amount in the ground that runs out). Ships carry their own stores, split
-//! evenly within a fleet: no ammo, no shooting; no food, ships desert;
-//! damaged ships without parts may break up; every shortage shakes morale.
-//! Fleets at a friendly planet draw from its stock; elsewhere supply ships
-//! bring it: planets load them for the nearest fleet in need, they travel
-//! the highways, join the fleet, trail it at a distance, empty as the
+//! Supply: one resource, coin, with no global purse. Each point of a
+//! planet's size makes coin at income × tax into the planet's stock, while
+//! the planet is connected by highways to its owner's home through planets
+//! its owner holds (cut off, it makes nothing), and only while its reserve
+//! lasts. Every ship pays upkeep from its fleet's coin each maintenance phase.
+//! A ship that can't pay may desert and become a bandit: an independent
+//! band. Damaged ships with no coin may break up; every shortage shakes
+//! morale. Fleets at a friendly planet draw from its stock; elsewhere supply
+//! ships bring it: planets load them for the nearest fleet in need, they
+//! travel the highways, join the fleet, trail it at a distance, empty as the
 //! fleet uses their cargo, and can be shot.
 //!
 //! Unrest: every Blue or Red planet's people run Epstein's civil-violence
@@ -69,15 +70,8 @@ pub const CONTEST_MARGIN: f32 = 0.10;
 pub const SIDE_NAMES: [&str; 2] = ["Blue", "Red"];
 /// Seconds between maintenance phases (upkeep and repairs).
 pub const MAINTENANCE_SECS: f32 = 5.0;
-/// Resources: indices into a stock.
-pub const AMMO: usize = 0;
-pub const FOOD: usize = 1;
-pub const PARTS: usize = 2;
-pub const RESOURCE_NAMES: [&str; 3] = ["ammo", "food", "parts"];
-/// A resource stock: ammo, food, parts.
-pub type Stock = [f32; 3];
-/// What one combat ship carries at most.
-pub const SHIP_CAP: Stock = [10.0, 3.0, 2.0];
+/// What one combat ship carries at most (coin, to pay its upkeep).
+pub const SHIP_CAP: f32 = 10.0;
 /// The largest planet size (and every starting fleet's ship count).
 pub const MAX_PLANET_SIZE: u32 = 3;
 /// Each kind a planet starts with: home planets, then the rest.
@@ -112,7 +106,7 @@ pub const UNREST_SMOOTH_SECS: f32 = 10.0;
 pub const WARM_UP_STEPS: usize = 40;
 /// Most cops a planet's model gets (five ships' worth at `cops_per_ship`).
 pub const MAX_COPS: usize = 400;
-/// Seconds for a size-1 planet to build one garrison ship from its parts (size 3
+/// Seconds for a size-1 planet to build one garrison ship from its coin (size 3
 /// is 3× faster). A planet that has gone independent builds its garrison this way.
 pub const GARRISON_BUILD_SECS: f32 = 15.0;
 
@@ -127,24 +121,23 @@ pub struct Tuning {
     /// Units a second each point of a planet's size produces, of which its
     /// owner takes the planet's tax.
     pub income: f32,
-    /// Parts to build one ship.
+    /// Coin to build one ship.
     pub ship_cost: f32,
-    /// Ammo each shot uses.
-    pub ammo_per_shot: f32,
-    /// Food each ship eats every maintenance phase.
-    pub food_per_phase: f32,
-    /// Hull points one part repairs.
-    pub hull_per_part: f32,
-    /// Units a supply ship carries.
+    /// Coin each ship pays in upkeep every maintenance phase.
+    pub upkeep: f32,
+    /// Hull points one coin repairs.
+    pub hull_per_coin: f32,
+    /// Coin a supply ship carries.
     pub supply_load: f32,
-    /// Chance a ship without food deserts, each maintenance phase.
+    /// Chance a ship that can't pay its upkeep deserts (× the share unpaid),
+    /// each maintenance phase. Deserters become bandits.
     pub desert_chance: f32,
-    /// Chance (× its damage) a damaged ship without parts breaks up, each phase.
+    /// Chance (× its damage) a damaged ship with no coin breaks up, each phase.
     pub wreck_chance: f32,
     /// Shock added to a fleet per maintenance phase, × its shortage (0..1).
     pub shortage_shock: f32,
     /// How many ships a flagship counts as, for everything (weight, cops,
-    /// stores, food, hull, rate of fire).
+    /// stores, upkeep, hull, rate of fire).
     pub flagship_ships: f32,
     /// Escorts a captain commands without penalty.
     pub command: f32,
@@ -162,8 +155,8 @@ pub struct Tuning {
     pub mothership_pace: f32,
     /// People needed to crew each ship aboard.
     pub crew_per_ship: f32,
-    /// Food each person eats per maintenance phase.
-    pub food_per_person: f32,
+    /// Coin each person costs per maintenance phase.
+    pub upkeep_per_person: f32,
     pub start_population: f32,
     pub max_population: f32,
     /// Seconds to build a ship aboard with everyone working.
@@ -173,14 +166,14 @@ pub struct Tuning {
     /// A hostile within this many gun ranges makes it launch.
     pub deploy_ranges: f32,
     /// What a mothership's stores hold.
-    pub mothership_cap: Stock,
+    pub mothership_cap: f32,
     /// A mothership's hardship (what its people suffer, 0..1) is the sum of:
-    /// the share of its food need it could not meet, × `hunger_hardship`;
-    /// the share of its hull left unrepaired for want of parts, ×
-    /// `parts_hardship`; and its crowding (ships aboard beyond what its
+    /// the share of its upkeep it could not pay, × `hunger_hardship`;
+    /// the share of its hull left unrepaired for want of coin, ×
+    /// `repair_hardship`; and its crowding (ships aboard beyond what its
     /// people can crew, capped at 100%), × `crowd_hardship`.
     pub hunger_hardship: f32,
-    pub parts_hardship: f32,
+    pub repair_hardship: f32,
     pub crowd_hardship: f32,
     /// Morale (legitimacy) relaxes toward 1 − hardship − losses − damage over
     /// a few phases. Per ship lost, per share of hull lost, it is lower; per
@@ -207,9 +200,8 @@ impl Default for Tuning {
             combat_speed: 3.0,
             income: 4.0,
             ship_cost: 5.0,
-            ammo_per_shot: 0.1,
-            food_per_phase: 0.25,
-            hull_per_part: 2.5,
+            upkeep: 0.25,
+            hull_per_coin: 2.5,
             supply_load: 20.0,
             desert_chance: 0.25,
             wreck_chance: 0.3,
@@ -223,15 +215,15 @@ impl Default for Tuning {
             mothership_hull: 100.0,
             mothership_pace: 0.6,
             crew_per_ship: 20.0,
-            food_per_person: 0.01,
+            upkeep_per_person: 0.01,
             start_population: 400.0,
             max_population: 1100.0,
             mothership_build_secs: 20.0,
             launch_rate: 1.0,
             deploy_ranges: 3.0,
-            mothership_cap: [200.0, 200.0, 100.0],
+            mothership_cap: 200.0,
             hunger_hardship: 0.6,
-            parts_hardship: 0.3,
+            repair_hardship: 0.3,
             crowd_hardship: 0.3,
             morale_loss: 0.02,
             morale_damage: 0.5,
@@ -290,13 +282,13 @@ pub struct Planet {
     pub pos: Vec2,
     /// Size, 1 (small) to 3 (large): build rate, output and population.
     pub value: u32,
-    /// The kind each point of size produces (the first `value` count).
-    pub produces: [usize; 3],
-    /// Resources on hand.
-    pub stock: Stock,
+    /// Coin on hand.
+    pub stock: f32,
     /// Resources the people can still extract from the ground (starts at
     /// `RESERVE_PER_SIZE` a point of size).
     pub reserve: f32,
+    /// Connected to its owner's home (or independent): only a supplied planet makes coin.
+    pub supplied: bool,
     pub owner: Owner,
     /// An attacker holding the ungarrisoned planet, and for how long.
     pub hold: Option<(Owner, f32)>,
@@ -588,14 +580,13 @@ impl Dominion {
             } else {
                 1
             };
-            let produces = std::array::from_fn(|_| ((rng.next_float() * 3.0) as usize).min(2));
             list.push(Planet {
                 node,
                 pos: nodes[node],
                 value,
-                produces,
-                stock: [PLANET_STOCK; 3],
+                stock: PLANET_STOCK,
                 reserve: RESERVE_PER_SIZE * value as f32,
+                supplied: false,
                 owner: Owner::Independent,
                 hold: None,
                 tax: DEFAULT_TAX,
@@ -664,8 +655,7 @@ impl Dominion {
             p.owner = Owner::Side(side);
             p.home_of = Some(side);
             p.value = MAX_PLANET_SIZE;
-            p.produces = [AMMO, FOOD, PARTS];
-            p.stock = [HOME_STOCK; 3];
+            p.stock = HOME_STOCK;
             p.reserve = RESERVE_PER_SIZE * p.value as f32;
             let at = p.pos;
             if mode == Mode::Motherships {
@@ -832,7 +822,7 @@ impl Dominion {
     }
 
     /// Gives the division's combat ships that have no stores yet `stores`.
-    fn equip(&mut self, division: Entity, stores: Stock) {
+    fn equip(&mut self, division: Entity, stores: f32) {
         let bare: Vec<Entity> = self
             .world
             .query_filtered::<(Entity, &InDivision), (bevy::prelude::Without<Stores>, bevy::prelude::Without<Supply>)>()
@@ -869,51 +859,36 @@ impl Dominion {
         2.0 * self.capture_radius()
     }
 
-    /// Units a second a planet adds to its stock, by kind: its tax share
-    /// of what each point of size produces, less what strikes cost.
-    pub fn planet_output(&self, p: &Planet) -> Stock {
-        let mut out = [0.0; 3];
-        if p.reserve <= 0.0 {
-            return out;
+    /// Coin a second a planet adds to its stock: its tax share of what each
+    /// point of size makes, less what strikes cost. Only a supplied planet
+    /// (connected to its home) makes any, and only while its reserve lasts.
+    pub fn planet_output(&self, p: &Planet) -> f32 {
+        if !p.supplied || p.reserve <= 0.0 {
+            return 0.0;
         }
-        for &k in p.produces.iter().take(p.value as usize) {
-            out[k] += self.tuning.income * p.tax * p.working();
-        }
-        out
+        self.tuning.income * p.value as f32 * p.tax * p.working()
     }
 
-    /// Units a second an owner's planets produce, by kind.
-    pub fn planet_income(&self, owner: Owner) -> Stock {
-        let mut out = [0.0; 3];
-        for p in self.planets.iter().filter(|p| p.owner == owner) {
-            for (o, v) in out.iter_mut().zip(self.planet_output(p)) {
-                *o += v;
-            }
-        }
-        out
+    /// Coin a second an owner's planets make.
+    pub fn planet_income(&self, owner: Owner) -> f32 {
+        self.planets.iter().filter(|p| p.owner == owner).map(|p| self.planet_output(p)).sum()
     }
 
-    /// Everything an owner's planets hold, by kind.
-    pub fn stock_of(&self, owner: Owner) -> Stock {
-        let mut out = [0.0; 3];
-        for p in self.planets.iter().filter(|p| p.owner == owner) {
-            for (o, v) in out.iter_mut().zip(p.stock) {
-                *o += v;
-            }
-        }
-        out
+    /// The coin an owner's planets hold.
+    pub fn stock_of(&self, owner: Owner) -> f32 {
+        self.planets.iter().filter(|p| p.owner == owner).map(|p| p.stock).sum()
     }
 
-    /// What a fleet's combat ships carry in all, and the cargo of its
+    /// The coin a fleet's combat ships carry in all, and the cargo of its
     /// supply ships.
-    pub fn fleet_stores(&self, f: &Fleet) -> (Stock, Stock) {
-        let (mut stores, mut cargo) = ([0.0; 3], [0.0; 3]);
+    pub fn fleet_stores(&self, f: &Fleet) -> (f32, f32) {
+        let (mut stores, mut cargo) = (0.0, 0.0);
         for e in &f.ship_ids {
             if let Some(s) = self.world.get::<Stores>(*e) {
-                (0..3).for_each(|k| stores[k] += s.0[k]);
+                stores += s.0;
             }
             if let Some(s) = self.world.get::<Supply>(*e) {
-                (0..3).for_each(|k| cargo[k] += s.0[k]);
+                cargo += s.0;
             }
         }
         (stores, cargo)
@@ -988,7 +963,7 @@ impl Dominion {
 
     /// A new fleet of one supply ship carrying `cargo` at `pos`; with a
     /// target, a convoy bound for that fleet.
-    pub fn add_convoy(&mut self, owner: Owner, pos: Vec2, cargo: Stock, target: Option<u32>) -> u32 {
+    pub fn add_convoy(&mut self, owner: Owner, pos: Vec2, cargo: f32, target: Option<u32>) -> u32 {
         let id = self.spawn(owner, pos, 0.0, 0, None);
         let fi = self.fleets.len() - 1;
         let at = pos / self.unit();
@@ -1003,7 +978,7 @@ impl Dominion {
     }
 
     /// A supply ship carrying `cargo` joins fleet `id`.
-    pub fn add_supply_ship(&mut self, id: u32, cargo: Stock) -> bool {
+    pub fn add_supply_ship(&mut self, id: u32, cargo: f32) -> bool {
         let Some(f) = self.fleet(id) else { return false };
         let (e, at) = (f.division, f.pos / self.unit());
         let ok = crate::sim::add_supply(&mut self.world, e, at, cargo).is_some();
@@ -1206,7 +1181,7 @@ impl Dominion {
         let Some(e) = crate::sim::add_ship(&mut self.world, division, at) else { return };
         let k = self.tuning.flagship_ships.max(1.0);
         let hull = self.battle.hull * k;
-        self.world.entity_mut(e).insert((Flagship(cid), Ship { hull, max_hull: hull }, Stores(SHIP_CAP.map(|v| v * k))));
+        self.world.entity_mut(e).insert((Flagship(cid), Ship { hull, max_hull: hull }, Stores(SHIP_CAP * k)));
         if let Some(c) = self.captains.iter_mut().find(|c| c.id == cid) {
             c.flagship = Some(e);
             c.back_in = 0.0;
@@ -1358,7 +1333,6 @@ impl Dominion {
         self.time += DT;
         self.earn(DT);
         self.garrison(DT);
-        self.hold_fire();
         self.face_timer += DT;
         if self.face_timer >= 0.5 {
             self.face_timer = 0.0;
@@ -1387,7 +1361,7 @@ impl Dominion {
         for ev in events {
             match ev {
                 SimEvent::Shot { from, to, side, hit, shooter } => {
-                    self.spend_ammo(shooter);
+                    self.after_shot(shooter);
                     self.shots.push((from * unit, to * unit, side, hit, 0.0));
                 }
                 SimEvent::Destroyed { pos, side, .. } => {
@@ -1419,32 +1393,52 @@ impl Dominion {
 
     /// Every tick each planet adds its output to its stock, extracted from
     /// its reserve; a planet nearly empty gives what is left.
-    fn earn(&mut self, dt: f32) {
-        for i in 0..self.planets.len() {
-            let out = self.planet_output(&self.planets[i]);
-            let p = &mut self.planets[i];
-            let total = out.iter().sum::<f32>() * dt;
-            let scale = if total > p.reserve { p.reserve / total } else { 1.0 };
-            for (s, o) in p.stock.iter_mut().zip(out) {
-                *s += dt * o * scale;
+    /// Marks each planet supplied: connected by highways, through planets its
+    /// owner holds, to its owner's home. Independents are their own base.
+    pub(crate) fn refresh_supply(&mut self) {
+        let mut supplied = vec![false; self.planets.len()];
+        for side in 0..2 {
+            let owner = Owner::Side(side);
+            let mut stack: Vec<usize> = Vec::new();
+            for (i, p) in self.planets.iter().enumerate() {
+                if p.home_of == Some(side) && p.owner == owner {
+                    supplied[i] = true;
+                    stack.push(i);
+                }
             }
-            p.reserve = (p.reserve - total * scale).max(0.0);
+            while let Some(i) = stack.pop() {
+                for &j in &self.links[i] {
+                    if !supplied[j] && self.planets[j].owner == owner {
+                        supplied[j] = true;
+                        stack.push(j);
+                    }
+                }
+            }
+        }
+        for (i, p) in self.planets.iter_mut().enumerate() {
+            p.supplied = supplied[i] || p.owner == Owner::Independent;
         }
     }
 
-    /// The shooter spends a round (a Sharpshooter's ships half). A
-    /// flagship reloads `flagship_ships` times as fast, and a Gunner's
-    /// ships 25% faster.
-    pub(crate) fn spend_ammo(&mut self, shooter: Entity) {
+    /// Each planet's output goes into its stock, until its reserve runs out.
+    fn earn(&mut self, dt: f32) {
+        self.refresh_supply();
+        for i in 0..self.planets.len() {
+            let out = self.planet_output(&self.planets[i]) * dt;
+            let p = &mut self.planets[i];
+            let scale = if out > p.reserve { p.reserve / out } else { 1.0 };
+            p.stock += out * scale;
+            p.reserve = (p.reserve - out * scale).max(0.0);
+        }
+    }
+    /// A shot is fired: a flagship reloads `flagship_ships` times as fast,
+    /// and a Gunner's ships 25% faster. Shots are free; the upkeep is the cost.
+    pub(crate) fn after_shot(&mut self, shooter: Entity) {
         let skill = self
             .world
             .get::<InDivision>(shooter)
             .and_then(|d| self.fleets.iter().find(|f| f.division == d.0))
             .and_then(|f| self.skill(f));
-        let per_shot = self.tuning.ammo_per_shot * if skill == Some(Skill::Sharpshooter) { 0.5 } else { 1.0 };
-        if let Some(mut s) = self.world.get_mut::<Stores>(shooter) {
-            s.0[AMMO] = (s.0[AMMO] - per_shot).max(0.0);
-        }
         let mut faster = if skill == Some(Skill::Gunner) { 1.25 } else { 1.0 };
         if self.world.get::<Flagship>(shooter).is_some() {
             faster *= self.tuning.flagship_ships.max(1.0);
@@ -1456,16 +1450,6 @@ impl Dominion {
         }
     }
 
-    /// Ships out of ammo can't fire: their guns stay unloaded.
-    fn hold_fire(&mut self) {
-        let per_shot = self.tuning.ammo_per_shot;
-        for (s, mut w) in self.world.query::<(&Stores, &mut Weapon)>().iter_mut(&mut self.world) {
-            if s.0[AMMO] < per_shot {
-                w.cooldown = w.cooldown.max(2.0 * DT);
-            }
-        }
-    }
-
     /// The owned planet within the capture radius of `pos`, if any.
     pub(crate) fn friendly_planet(&self, owner: Owner, pos: Vec2) -> Option<usize> {
         let r = self.capture_radius();
@@ -1473,27 +1457,29 @@ impl Dominion {
     }
 
     /// The maintenance phase, fleet by fleet:
-    /// 1. A fleet at one of its owner's planets draws from the planet's
+    /// 1. A fleet at one of its owner's planets draws coin from the planet's
     ///    stock; then its supply ships unload into its ships (emptied ones
-    ///    are used up); then its ships' stores are split evenly.
-    /// 2. Every ship eats; with no food, ships may desert.
-    /// 3. Out of combat, parts repair damaged ships; damaged ships with no
-    ///    parts may break up.
-    /// 4. The shortage (ships lacking ammo, food or parts) shakes morale.
+    ///    are used up); then its ships' coin is pooled.
+    /// 2. Every ship pays its upkeep from the pool. A ship the pool can't pay
+    ///    for may desert, and the deserters become a band of bandits (an
+    ///    independent fleet where they were).
+    /// 3. Out of combat, coin repairs damaged ships; damaged ships with no
+    ///    coin left may break up.
+    /// 4. The shortage (unpaid upkeep and unrepaired hulls) shakes morale.
     ///
     /// Then planets load supply ships for fleets in need.
     fn maintain(&mut self) {
         let t = self.tuning;
         let mut lost: Vec<(Entity, Vec<Entity>, Vec<Vec2>)> = Vec::new();
+        let mut bandits: Vec<(Vec2, u32)> = Vec::new();
         for fi in 0..self.fleets.len() {
             let f = &self.fleets[fi];
             let (owner, division, engaged) = (f.owner, f.division, f.engaged);
             let skill = self.skill(f);
             let flag_k = t.flagship_ships.max(1.0);
-            // (ship, stores, hull, max hull, where, share: a flagship's is
-            // `flagship_ships`)
-            let mut combat: Vec<(Entity, Stock, f32, f32, Vec2, f32)> = Vec::new();
-            let mut supply: Vec<(Entity, Stock)> = Vec::new();
+            // (ship, coin, hull, max hull, where, share: a flagship's is `flagship_ships`)
+            let mut combat: Vec<(Entity, f32, f32, f32, Vec2, f32)> = Vec::new();
+            let mut supply: Vec<(Entity, f32)> = Vec::new();
             for (k, e) in f.ship_ids.iter().enumerate() {
                 if let Some(c) = self.world.get::<Supply>(*e) {
                     supply.push((*e, c.0));
@@ -1507,11 +1493,8 @@ impl Dominion {
                 continue;
             }
             let shares: f32 = combat.iter().map(|c| c.5).sum();
-            let mut pool: Stock = [0.0; 3];
-            for c in &combat {
-                (0..3).for_each(|k| pool[k] += c.1[k]);
-            }
-            let cap: Stock = std::array::from_fn(|k| SHIP_CAP[k] * shares);
+            let mut pool: f32 = combat.iter().map(|c| c.1).sum();
+            let cap = SHIP_CAP * shares;
             // Over command capacity: shock, and the fleet slows.
             let over = if f.captain.is_some() { (self.escorts(f) as f32 / self.capacity(f).max(1.0) - 1.0).max(0.0) } else { 0.0 };
             let calm = if skill == Some(Skill::Inspiring) { 0.5 } else { 1.0 };
@@ -1520,48 +1503,45 @@ impl Dominion {
                 d.pace = pace;
                 d.shock += over * t.over_shock * calm;
             }
-            // At home: the planet's stock.
+            // At home: the planet's coin.
             if let Some(pi) = self.friendly_planet(owner, f.pos) {
-                let stock = &mut self.planets[pi].stock;
-                for k in 0..3 {
-                    let take = (cap[k] - pool[k]).max(0.0).min(stock[k]);
-                    stock[k] -= take;
-                    pool[k] += take;
-                }
+                let take = (cap - pool).max(0.0).min(self.planets[pi].stock);
+                self.planets[pi].stock -= take;
+                pool += take;
             }
             // The supply train.
             let mut empty: Vec<Entity> = Vec::new();
             for (e, cargo) in &mut supply {
-                for k in 0..3 {
-                    let take = (cap[k] - pool[k]).max(0.0).min(cargo[k]);
-                    cargo[k] -= take;
-                    pool[k] += take;
-                }
-                if cargo.iter().sum::<f32>() < 0.01 {
+                let take = (cap - pool).max(0.0).min(*cargo);
+                *cargo -= take;
+                pool += take;
+                if *cargo < 0.01 {
                     empty.push(*e);
                 } else if let Some(mut c) = self.world.get_mut::<Supply>(*e) {
                     c.0 = *cargo;
                 }
             }
-            // Eat.
-            let need = shares * t.food_per_phase * if skill == Some(Skill::Quartermaster) { 0.7 } else { 1.0 };
-            let hungry = if need > 0.0 { (1.0 - pool[FOOD] / need).clamp(0.0, 1.0) } else { 0.0 };
-            pool[FOOD] = (pool[FOOD] - need).max(0.0);
-            // Repair out of combat, as far as parts go.
+            // Upkeep: each share pays; a Sharpshooter's ships pay half.
+            let upkeep = t.upkeep * shares * if skill == Some(Skill::Sharpshooter) { 0.5 } else { 1.0 };
+            let paid = upkeep.min(pool);
+            pool -= paid;
+            let unpaid = if upkeep > 0.0 { 1.0 - paid / upkeep } else { 0.0 };
+            // Repair out of combat, as far as coin goes.
             let missing: f32 = combat.iter().map(|c| (c.3 - c.2).max(0.0)).sum();
             let mut fixed = 0.0;
-            let per_part = t.hull_per_part * if skill == Some(Skill::Engineer) { 2.0 } else { 1.0 };
-            if !engaged && missing > 0.0 && per_part > 0.0 {
-                fixed = missing.min(pool[PARTS] * per_part);
-                pool[PARTS] -= fixed / per_part;
+            let per_coin = t.hull_per_coin * if skill == Some(Skill::Engineer) { 2.0 } else { 1.0 };
+            if !engaged && missing > 0.0 && per_coin > 0.0 {
+                fixed = missing.min(pool * per_coin);
+                pool -= fixed / per_coin;
             }
             let share = if missing > 0.0 { fixed / missing } else { 0.0 };
-            let no_parts = pool[PARTS] < 0.01;
-            let each: Stock = std::array::from_fn(|k| pool[k] / shares);
+            let broke = pool < 0.01;
+            let each = pool / shares;
             let desert = t.desert_chance * if skill == Some(Skill::Quartermaster) { 0.5 } else { 1.0 };
             let wreck = t.wreck_chance * if skill == Some(Skill::Engineer) { 0.5 } else { 1.0 };
             let mut gone: Vec<Entity> = Vec::new();
             let mut booms: Vec<Vec2> = Vec::new();
+            let mut deserters: Vec<Vec2> = Vec::new();
             let mut damaged_short = 0;
             for (e, _, hull, max, pos, ship_share) in &combat {
                 let hull = (*hull + (*max - *hull).max(0.0) * share).min(*max);
@@ -1569,16 +1549,17 @@ impl Dominion {
                     sh.hull = hull;
                 }
                 if let Some(mut st) = self.world.get_mut::<Stores>(*e) {
-                    st.0 = each.map(|v| v * ship_share);
+                    st.0 = each * ship_share;
                 }
-                // The flagship never deserts nor breaks up for want of
-                // supplies: its captain sees to that.
+                // The flagship never deserts nor breaks up for want of coin:
+                // its captain sees to that.
                 let flagship = *ship_share > 1.0 || self.world.get::<Flagship>(*e).is_some();
-                if hungry > 0.0 && !flagship && self.rng.next_float() < hungry * desert {
+                if unpaid > 0.0 && !flagship && self.rng.next_float() < unpaid * desert {
                     gone.push(*e);
+                    deserters.push(*pos);
                     continue;
                 }
-                if hull < *max - 1e-3 && no_parts {
+                if hull < *max - 1e-3 && broke {
                     damaged_short += 1;
                     if !flagship && self.rng.next_float() < (1.0 - hull / max) * wreck {
                         gone.push(*e);
@@ -1586,9 +1567,13 @@ impl Dominion {
                     }
                 }
             }
-            // Shortage: the share of ships lacking each kind, averaged.
-            let no_ammo = if each[AMMO] < t.ammo_per_shot { 1.0 } else { 0.0 };
-            let shortage = (no_ammo + hungry + damaged_short as f32 / n as f32) / 3.0;
+            if !deserters.is_empty() {
+                let (sx, sy) = deserters.iter().fold((0.0, 0.0), |(x, y), p| (x + p.x, y + p.y));
+                let k = deserters.len() as f32;
+                bandits.push((Vec2::new(sx / k, sy / k), deserters.len() as u32));
+            }
+            // Shortage: the share of ships unpaid or left unrepaired, averaged.
+            let shortage = (unpaid + damaged_short as f32 / n as f32) / 2.0;
             if shortage > 0.0
                 && let Some(mut d) = self.world.get_mut::<Division>(division)
             {
@@ -1606,77 +1591,73 @@ impl Dominion {
             crate::sim::despawn_ships(&mut self.world, division, &gone);
             self.booms.extend(booms.into_iter().map(|p| (p, 0.0)));
         }
+        for (at, n) in bandits {
+            self.spawn(Owner::Independent, at, 0.0, n, None);
+        }
         self.sync();
         self.maintain_motherships();
         self.load_convoys();
     }
 
-    /// Supply ships carry one kind each. For each kind, a Blue or Red
-    /// planet holding at least half a load sends one to the nearest (by
-    /// highway) of its owner's fleets short of that kind (and not resting
-    /// at a planet that holds it), counting what is already on its way.
+    /// Supply ships carry coin. A supplied Blue or Red planet holding at least
+    /// half a load sends one to the nearest (by highway) of its owner's fleets
+    /// short of coin (and not resting at a planet with enough), counting what
+    /// is already on its way.
     fn load_convoys(&mut self) {
         let t = self.tuning;
         if t.supply_load <= 0.0 {
             return;
         }
         // What each fleet will hold once the convoys bound for it arrive.
-        let mut incoming: std::collections::HashMap<u32, Stock> = std::collections::HashMap::new();
+        let mut incoming: std::collections::HashMap<u32, f32> = std::collections::HashMap::new();
         for f in self.fleets.iter().filter(|f| f.joining.is_some() && !f.armed()) {
             let (_, cargo) = self.fleet_stores(f);
-            let e = incoming.entry(f.joining.unwrap()).or_insert([0.0; 3]);
-            (0..3).for_each(|k| e[k] += cargo[k]);
+            *incoming.entry(f.joining.unwrap()).or_insert(0.0) += cargo;
         }
-        // Each planet, each kind: one supply ship of that kind for the
-        // nearest fleet short of it, if the planet holds half a load.
         for pi in 0..self.planets.len() {
-            for kind in 0..3 {
-                let p = self.planets[pi];
-                let Owner::Side(side) = p.owner else { break };
-                if p.stock[kind] < t.supply_load * 0.5 {
+            let p = self.planets[pi];
+            let Owner::Side(side) = p.owner else { continue };
+            if !p.supplied || p.stock < t.supply_load * 0.5 {
+                continue;
+            }
+            let mut best: Option<(f32, u32, f32)> = None;
+            for f in &self.fleets {
+                // A fleet at one of its planets draws that planet's stock:
+                // it needs a convoy only for what that planet lacks.
+                let at_stock = self.friendly_planet(f.owner, f.pos).map(|q| (q, self.planets[q].stock));
+                let mother = f.mothership.and_then(|m| self.mothership(m)).filter(|m| m.alive);
+                if f.owner != p.owner
+                    || !(f.armed() || mother.is_some())
+                    || f.wing_of.is_some()
+                    || f.morale == Morale::Routed
+                    || at_stock.is_some_and(|(q, held)| q == pi || held >= 1.0)
+                {
                     continue;
                 }
-                let mut best: Option<(f32, u32, f32)> = None;
-                for f in &self.fleets {
-                    // A fleet at one of its planets draws that planet's stock:
-                    // it needs a convoy only for what that planet lacks.
-                    let at_stock = self.friendly_planet(f.owner, f.pos).map(|q| (q, self.planets[q].stock[kind]));
-                    let mother = f.mothership.and_then(|m| self.mothership(m)).filter(|m| m.alive);
-                    if f.owner != p.owner
-                        || !(f.armed() || mother.is_some())
-                        || f.wing_of.is_some()
-                        || f.morale == Morale::Routed
-                        || at_stock.is_some_and(|(q, held)| q == pi || held >= 1.0)
-                    {
-                        continue;
-                    }
-                    // A mothership's need is its own stores against its capacity.
-                    let (stores, cargo) = match mother {
-                        Some(m) => (m.stores, self.fleet_stores(f).1),
-                        None => self.fleet_stores(f),
-                    };
-                    let inc = incoming.get(&f.id).map_or(0.0, |s| s[kind]);
-                    let cap = if mother.is_some() { t.mothership_cap[kind] } else { SHIP_CAP[kind] * f.strength(&t) };
-                    let have = stores[kind] + cargo[kind] + inc;
-                    if have >= cap * NEED_SHARE {
-                        continue;
-                    }
-                    // A Logistician's fleet is served first (counts as half as far).
-                    let dist = self.road_distance(p.pos, f.pos) * if self.has_skill(f, Skill::Logistician) { 0.5 } else { 1.0 };
-                    if best.is_none_or(|b| dist < b.0) {
-                        best = Some((dist, f.id, cap - have));
-                    }
+                // A mothership's need is its own stores against its capacity.
+                let (stores, cargo) = match mother {
+                    Some(m) => (m.stores, self.fleet_stores(f).1),
+                    None => self.fleet_stores(f),
+                };
+                let inc = incoming.get(&f.id).copied().unwrap_or(0.0);
+                let cap = if mother.is_some() { t.mothership_cap } else { SHIP_CAP * f.strength(&t) };
+                let have = stores + cargo + inc;
+                if have >= cap * NEED_SHARE {
+                    continue;
                 }
-                let Some((_, target, short)) = best else { continue };
-                let load = t.supply_load * if self.fleet(target).is_some_and(|f| self.has_skill(f, Skill::Logistician)) { 1.5 } else { 1.0 };
-                let amount = self.planets[pi].stock[kind].min(load).min(short.max(load * 0.5));
-                self.planets[pi].stock[kind] -= amount;
-                let mut cargo = [0.0; 3];
-                cargo[kind] = amount;
-                incoming.entry(target).or_insert([0.0; 3])[kind] += amount;
-                self.add_convoy(p.owner, p.pos, cargo, Some(target));
-                self.convoys_sent[side] += 1;
+                // A Logistician's fleet is served first (counts as half as far).
+                let dist = self.road_distance(p.pos, f.pos) * if self.has_skill(f, Skill::Logistician) { 0.5 } else { 1.0 };
+                if best.is_none_or(|b| dist < b.0) {
+                    best = Some((dist, f.id, cap - have));
+                }
             }
+            let Some((_, target, short)) = best else { continue };
+            let load = t.supply_load * if self.fleet(target).is_some_and(|f| self.has_skill(f, Skill::Logistician)) { 1.5 } else { 1.0 };
+            let amount = self.planets[pi].stock.min(load).min(short.max(load * 0.5));
+            self.planets[pi].stock -= amount;
+            *incoming.entry(target).or_insert(0.0) += amount;
+            self.add_convoy(p.owner, p.pos, amount, Some(target));
+            self.convoys_sent[side] += 1;
         }
         self.sync();
     }
@@ -1728,7 +1709,7 @@ impl Dominion {
         }
         for (i, p) in unload {
             let (_, cargo) = self.fleet_stores(&self.fleets[i]);
-            (0..3).for_each(|k| self.planets[p].stock[k] += cargo[k]);
+            self.planets[p].stock += cargo;
             let (division, ships) = (self.fleets[i].division, self.fleets[i].ship_ids.clone());
             crate::sim::despawn_ships(&mut self.world, division, &ships);
         }
@@ -1910,7 +1891,7 @@ impl Dominion {
     }
 
     /// An independent planet builds its garrison: a ship every
-    /// `GARRISON_BUILD_SECS` ÷ size, each paid for in parts at the ship cost
+    /// `GARRISON_BUILD_SECS` ÷ size, each paid for in coin at the ship cost
     /// (the same as the players'), up to `INDEPENDENT_CAP_PER_SIZE` ships a size.
     fn garrison(&mut self, dt: f32) {
         let secs = GARRISON_BUILD_SECS;
@@ -1928,17 +1909,17 @@ impl Dominion {
             }
             self.planets[i].build += dt * p.value as f32 / secs * p.working();
             while self.planets[i].build >= 1.0 {
-                if self.planets[i].stock[PARTS] < cost {
+                if self.planets[i].stock < cost {
                     self.planets[i].build = 1.0;
                     break;
                 }
-                self.planets[i].stock[PARTS] -= cost;
+                self.planets[i].stock -= cost;
                 self.planets[i].build -= 1.0;
                 match self.fleets.iter().position(|f| f.home == Some(i) && f.owner == Owner::Independent) {
                     Some(g) => {
                         let e = self.fleets[g].division;
                         crate::sim::add_ships(&mut self.world, e, 1);
-                        self.equip(e, [0.0; 3]);
+                        self.equip(e, 0.0);
                         self.fleets[g].ships += 1;
                     }
                     None => {
@@ -1988,7 +1969,7 @@ impl Dominion {
     }
 
     /// The planet goes independent. It starts with no garrison: it builds one
-    /// from its parts (see `garrison`).
+    /// from its coin (see `garrison`).
     fn revolt(&mut self, i: usize, side: usize) {
         self.revolts[side] += 1;
         let p = &mut self.planets[i];
@@ -2097,7 +2078,7 @@ const PLANET: Rgb = [230, 220, 170];
 const REBEL: Rgb = [235, 60, 50];
 const JAILED: Rgb = [70, 45, 45];
 const CALM: Rgb = [110, 220, 120];
-pub const RESOURCE_COLORS: [Rgb; 3] = [[235, 80, 60], [90, 200, 100], [175, 180, 190]];
+pub const COIN_COLOR: Rgb = [235, 190, 60];
 const UNREST_LOW: Rgb = [240, 210, 90];
 const UNREST_HIGH: Rgb = [235, 60, 50];
 
@@ -2127,34 +2108,19 @@ fn draw_pie(c: &mut Canvas, at: Vec2, r: f32, slices: &[(f32, Rgb)], rest: Rgb) 
     }
 }
 
-/// A resource's icon centred on `o`: ammo a red triangle, food a green
-/// disc, parts a grey square, each with an ink outline.
-fn draw_icon(c: &mut Canvas, kind: usize, o: Vec2, size: f32) {
-    match kind {
-        AMMO => {
-            let tri = |k: f32| [o + Vec2::new(0.0, -size - k), o + Vec2::new(size + k, size + k * 0.4), o + Vec2::new(-size - k, size + k * 0.4)];
-            c.polygon_fill(&tri(1.5), INK, 1.0);
-            c.polygon_fill(&tri(0.0), RESOURCE_COLORS[AMMO], 1.0);
-        }
-        FOOD => {
-            c.disc(o, size + 1.0, INK, 1.0);
-            c.disc(o, size, RESOURCE_COLORS[FOOD], 1.0);
-        }
-        _ => {
-            let sq = |h: f32| [o + Vec2::new(-h, -h), o + Vec2::new(h, -h), o + Vec2::new(h, h), o + Vec2::new(-h, h)];
-            c.polygon_fill(&sq(size + 1.0), INK, 1.0);
-            c.polygon_fill(&sq(size - 0.3), RESOURCE_COLORS[PARTS], 1.0);
-        }
-    }
+/// The coin icon centred on `o`: a gold disc with an ink outline.
+fn draw_icon(c: &mut Canvas, o: Vec2, size: f32) {
+    c.disc(o, size + 1.0, INK, 1.0);
+    c.disc(o, size, COIN_COLOR, 1.0);
 }
 
-/// One icon per point of a planet's size, in a row above it.
+/// One coin icon per point of a planet's size, in a row above it.
 fn draw_icons(c: &mut Canvas, p: &Planet, at: Vec2, r: f32) {
     let n = p.value as usize;
     let size = 3.0;
-    for (k, kind) in p.produces.iter().take(n).enumerate() {
+    for k in 0..n {
         let x = at.x + (k as f32 - (n as f32 - 1.0) / 2.0) * (2.0 * size + 3.0);
-        draw_icon(c, *kind, Vec2::new(x, at.y - r - size - 4.0), size);
+        draw_icon(c, Vec2::new(x, at.y - r - size - 4.0), size);
     }
 }
 
@@ -2208,10 +2174,8 @@ fn draw_mothership_panel(c: &mut Canvas, d: &Dominion, m: &super::mothership::Mo
     text(c, 7, &format!("SHIPS {} OUT {}", m.carried, out), WHITE);
     let crew = m.crew_needed(t.crew_per_ship);
     text(c, 8, &format!("CREW {:.0} OF {pop}", crew), if crew > pop as f32 { UNREST_HIGH } else { WHITE });
-    for (k, name) in ["AMMO", "FOOD", "PARTS"].iter().enumerate() {
-        text(c, 9 + k as i32, &format!("{name} {:.0}", m.stores[k]), WHITE);
-        draw_bar(c, x0 + 110, y0 + 173 + k as i32 * 18, 120, m.stores[k] / t.mothership_cap[k].max(1.0), RESOURCE_COLORS[k]);
-    }
+    text(c, 9, &format!("COIN {:.0}", m.stores), WHITE);
+    draw_bar(c, x0 + 110, y0 + 173, 120, m.stores / t.mothership_cap.max(1.0), COIN_COLOR);
     text(c, 12, &format!("BUILD {:.0}%", (m.build * 100.0).min(100.0)), WHITE);
     draw_bar(c, x0 + 110, y0 + 227, 120, m.build, GOLD);
     // The log: what has happened to its people and hull, newest first.
@@ -2634,15 +2598,14 @@ pub fn render(d: &Dominion, background: &Canvas, view: &View, opts: &DrawOptions
             }
             let selected = f.ship_ids.get(k).is_some_and(|e| opts.selected.contains(e));
             if f.is_supply.get(k).copied().unwrap_or(false) {
-                // A supply ship: a round hull with its cargo's icon on top.
+                // A supply ship: a round hull with a coin on top.
                 let r = (dart_scale * 7.0).max(3.0);
                 if selected {
                     c.disc(*s, r + 2.5, GOLD, 1.0);
                 }
                 c.disc(*s, r + 1.2, INK, 1.0);
                 c.disc(*s, r, tone, 1.0);
-                let cargo = f.ship_ids.get(k).and_then(|e| d.world.get::<Supply>(*e)).map_or([0.0; 3], |c| c.0);
-                draw_icon(&mut c, supply_kind(&cargo), *s, (r * 0.6).max(2.0));
+                draw_icon(&mut c, *s, (r * 0.6).max(2.0));
                 continue;
             }
             // A mothership: a big round hull with its ships aboard on it.
@@ -2735,29 +2698,19 @@ pub fn render(d: &Dominion, background: &Canvas, view: &View, opts: &DrawOptions
     c
 }
 
-/// The kind a supply ship carries (its largest entry).
-pub fn supply_kind(cargo: &Stock) -> usize {
-    (0..3).max_by(|a, b| cargo[*a].total_cmp(&cargo[*b])).unwrap()
+/// "3 (34 coin)": a fleet's supply ships and what they carry.
+fn supply_text(f: &Fleet, cargo: f32) -> String {
+    format!("{} ({cargo:.0} coin)", f.supply)
 }
 
-/// "2 ammo, 1 food (34 units)": a fleet's supply ships by kind.
-fn supply_text(d: &Dominion, f: &Fleet, cargo: &Stock) -> String {
-    let mut count = [0; 3];
-    for e in f.ship_ids.iter().zip(&f.is_supply).filter(|(_, s)| **s).map(|(e, _)| e) {
-        if let Some(c) = d.world.get::<Supply>(*e) {
-            count[supply_kind(&c.0)] += 1;
-        }
-    }
-    let kinds: Vec<String> = (0..3).filter(|k| count[*k] > 0).map(|k| format!("{} {}", count[k], RESOURCE_NAMES[k])).collect();
-    format!("{} ({:.0} units)", kinds.join(", "), cargo.iter().sum::<f32>())
+/// A stock of coin, whole units.
+fn coin_text(x: f32) -> String {
+    format!("{x:.0} coin")
 }
 
-fn stock_text(s: &Stock) -> String {
-    format!("{:.0} ammo, {:.0} food, {:.0} parts", s[AMMO], s[FOOD], s[PARTS])
-}
-
-fn rate_text(s: &Stock) -> String {
-    format!("{:.1}/{:.1}/{:.1}", s[AMMO], s[FOOD], s[PARTS])
+/// Coin a second, one decimal.
+fn rate_text(x: f32) -> String {
+    format!("{x:.1}")
 }
 
 /// The status lines for the page.
@@ -2800,8 +2753,8 @@ pub fn status(d: &Dominion, selected: &[Entity], planet: Option<usize>) -> Strin
         s.push_str(&format!("\n{name} captains: {}", if captains.is_empty() { "none".into() } else { captains.join(", ") }));
         s.push_str(&format!(
             "\n{name}: planets hold {} · make {}/s · {transit} supply ships, {reinforcing} reinforcements under way{gone}",
-            stock_text(&d.stock_of(o)),
-            rate_text(&d.planet_income(o)),
+            coin_text(d.stock_of(o)),
+            rate_text(d.planet_income(o)),
         ));
     }
     for m in d.motherships.iter().filter(|m| m.alive) {
@@ -2821,7 +2774,7 @@ pub fn status(d: &Dominion, selected: &[Entity], planet: Option<usize>) -> Strin
             m.hardship * 100.0,
             m.unrest * 100.0,
             m.carried,
-            stock_text(&m.stores),
+            coin_text(m.stores),
             match super::rebellion::calm_cops(m.morale, m.hardship) {
                 Some(n) => format!("{n:.0} cops calm it"),
                 None => "no garrison calms it".to_string(),
@@ -2837,8 +2790,8 @@ pub fn status(d: &Dominion, selected: &[Entity], planet: Option<usize>) -> Strin
         s.push_str(&format!(
             "\nPlanet: {who}, size {}, makes {}/s, holds {}, reserve {:.0} · tax {:.0}% ([ ] change it) · legitimacy {:.2}",
             p.value,
-            rate_text(&d.planet_output(p)),
-            stock_text(&p.stock),
+            rate_text(d.planet_output(p)),
+            coin_text(p.stock),
             p.reserve,
             p.tax * 100.0,
             p.legitimacy()
@@ -2916,11 +2869,9 @@ pub fn status(d: &Dominion, selected: &[Entity], planet: Option<usize>) -> Strin
             let (stores, cargo) = d.fleet_stores(f);
             let n = f.ships.max(1) as f32;
             s.push_str(&format!(
-                " Per ship {:.0} ammo, {:.1} food, {:.1} parts · supply ships: {}.",
-                stores[AMMO] / n,
-                stores[FOOD] / n,
-                stores[PARTS] / n,
-                if f.supply == 0 { "none".to_string() } else { supply_text(d, f, &cargo) }
+                " Per ship {:.1} coin · supply ships: {}.",
+                stores / n,
+                if f.supply == 0 { "none".to_string() } else { supply_text(f, cargo) }
             ));
             if f.morale == Morale::Routed {
                 s.push_str(" Routed: it no longer takes orders.");

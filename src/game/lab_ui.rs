@@ -175,9 +175,9 @@ pub enum SliderParam {
     WarHardship,
     RevoltShare,
     ShipCost,
-    FoodUse,
+    Upkeep,
     SupplyLoad,
-    PartRepair,
+    CoinRepair,
     FlagshipShips,
     Command,
     CaptainDeath,
@@ -201,9 +201,9 @@ impl SliderParam {
             SliderParam::WarHardship => (0.0, 1.0, 0.05),
             SliderParam::RevoltShare => (0.05, 1.0, 0.01),
             SliderParam::ShipCost => (1.0, 50.0, 1.0),
-            SliderParam::FoodUse => (0.0, 2.0, 0.05),
+            SliderParam::Upkeep => (0.0, 2.0, 0.05),
             SliderParam::SupplyLoad => (5.0, 200.0, 5.0),
-            SliderParam::PartRepair => (0.5, 10.0, 0.5),
+            SliderParam::CoinRepair => (0.5, 10.0, 0.5),
             SliderParam::FlagshipShips => (1.0, 10.0, 0.5),
             SliderParam::Command => (1.0, 40.0, 1.0),
             SliderParam::CaptainDeath => (0.0, 1.0, 0.05),
@@ -229,9 +229,9 @@ impl SliderParam {
             SliderParam::WarHardship => proto.d.tuning.war_hardship,
             SliderParam::RevoltShare => proto.d.tuning.revolt_share,
             SliderParam::ShipCost => proto.d.tuning.ship_cost,
-            SliderParam::FoodUse => proto.d.tuning.food_per_phase,
+            SliderParam::Upkeep => proto.d.tuning.upkeep,
             SliderParam::SupplyLoad => proto.d.tuning.supply_load,
-            SliderParam::PartRepair => proto.d.tuning.hull_per_part,
+            SliderParam::CoinRepair => proto.d.tuning.hull_per_coin,
             SliderParam::FlagshipShips => proto.d.tuning.flagship_ships,
             SliderParam::Command => proto.d.tuning.command,
             SliderParam::CaptainDeath => proto.d.tuning.captain_death,
@@ -253,10 +253,10 @@ impl SliderParam {
             SliderParam::CopsPerShip => format!("{v:.0} cops a ship ÷ planet size"),
             SliderParam::WarHardship => format!("+{v:.2} hardship while fighting nearby"),
             SliderParam::RevoltShare => format!("revolt at {:.0}% rebels (smoothed)", v * 100.0),
-            SliderParam::ShipCost => format!("{v:.0} parts a ship (from the planet's stock)"),
-            SliderParam::FoodUse => format!("{v:.2} food a ship every 5 s"),
+            SliderParam::ShipCost => format!("{v:.0} coin a ship (from the planet's stock)"),
+            SliderParam::Upkeep => format!("{v:.2} coin a ship every 5 s"),
             SliderParam::SupplyLoad => format!("{v:.0} units a supply ship"),
-            SliderParam::PartRepair => format!("{v:.1} hull points a part"),
+            SliderParam::CoinRepair => format!("{v:.1} hull points a coin"),
             SliderParam::FlagshipShips => format!("a flagship counts as {v:.1} ships"),
             SliderParam::Command => format!("{v:.0} escorts a captain commands"),
             SliderParam::CaptainDeath => format!("{:.0}% chance to die with the flagship", v * 100.0),
@@ -413,9 +413,9 @@ fn set_slider(param: SliderParam, v: f32, cfg: &mut VoronoiConfig, labs: &mut La
         SliderParam::WarHardship => proto.d.tuning.war_hardship = v,
         SliderParam::RevoltShare => proto.d.tuning.revolt_share = v,
         SliderParam::ShipCost => proto.d.tuning.ship_cost = v,
-        SliderParam::FoodUse => proto.d.tuning.food_per_phase = v,
+        SliderParam::Upkeep => proto.d.tuning.upkeep = v,
         SliderParam::SupplyLoad => proto.d.tuning.supply_load = v,
-        SliderParam::PartRepair => proto.d.tuning.hull_per_part = v,
+        SliderParam::CoinRepair => proto.d.tuning.hull_per_coin = v,
         SliderParam::FlagshipShips => proto.d.tuning.flagship_ships = v,
         SliderParam::Command => proto.d.tuning.command = v,
         SliderParam::CaptainDeath => proto.d.tuning.captain_death = v,
@@ -546,11 +546,11 @@ pub fn setup_labs(mut commands: Commands, mut images: ResMut<Assets<Image>>, cfg
                     "prototype02 — Motherships",
                     "One mothership a side, a carrier: its ships ride inside and launch only when a hostile fleet or \
                      planet comes within reach, then dock again when it's calm. It is no Voronoi site. Its people run \
-                     the rebellion model. Its hardship comes from unmet food, hull left unrepaired for want of parts, and \
+                     the rebellion model. Its hardship comes from unpaid upkeep, hull left unrepaired for want of coin, and \
                      crowding (more ships than people to crew them); legitimacy (morale) falls with that hardship, losses \
                      and hull damage, and victories raise it. The people at work (not \
                      rebelling, not in the brig) crew it: speed, launching, repairs and building ships aboard (out \
-                     of parts) all follow them. Ships aboard keep order (cops). Fed, the people grow; starving or \
+                     of coin) all follow them. Ships aboard keep order (cops). Fed, the people grow; starving or \
                      hit, they die. Past the revolt share the rebels leave in escape pods. Click it for its view; select ships near it \
                      with it and right-click to take them aboard. The map has the planets too, one mothership each.",
                 );

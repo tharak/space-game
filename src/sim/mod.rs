@@ -132,8 +132,8 @@ fn spawn_ships(world: &mut World, division: Entity, points: &[Vec2]) {
 /// spacings: as close as they can without getting in the way.
 pub const SUPPLY_TRAIL: f32 = 2.0;
 
-/// A supply ship carrying `cargo` joins `division` at `at`; returns it.
-pub fn add_supply(world: &mut World, division: Entity, at: Vec2, cargo: [f32; 3]) -> Option<Entity> {
+/// A supply ship carrying `cargo` coin joins `division` at `at`; returns it.
+pub fn add_supply(world: &mut World, division: Entity, at: Vec2, cargo: f32) -> Option<Entity> {
     let before: Vec<Entity> = world.query_filtered::<Entity, With<Ship>>().iter(world).collect();
     spawn_ships(world, division, &[at]);
     let e = world.query_filtered::<Entity, With<Ship>>().iter(world).find(|e| !before.contains(e))?;
