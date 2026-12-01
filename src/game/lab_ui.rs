@@ -510,7 +510,7 @@ pub fn setup_labs(mut commands: Commands, mut images: ResMut<Assets<Image>>, cfg
                 card_title(
                     p,
                     "prototype03 — Escort",
-                    "The player's flagship and three ships on the prototype02 map. Only the flagship is the player's: W and S move it forward and back along its heading, A and D turn it. \
+                    "The player's flagship and three ships on the prototype02 map. The player moves a formation, not a ship: W and S move it forward and back along its heading, A and D turn it, and the ships take their places ahead of the flagship. \
                      Key 1 grows a search circle from the flagship; the nearest free ship it reaches starts following. Key 2 \
                      stops the most damaged follower following. Key 3 moves the followers on to the next formation. Anything within \
                      reach fights as usual.",
@@ -1193,7 +1193,7 @@ pub fn handle_lab_buttons(
             es.drop_most_damaged(d);
         }
         if keys.just_pressed(KeyCode::Digit3) {
-            es.cycle_formation(d);
+            es.cycle_formation();
         }
     }
 

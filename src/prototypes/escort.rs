@@ -1,41 +1,44 @@
-//! prototype03 — Escort. The player controls one flagship; three more ships
-//! start beside it, on their own. Keys:
+//! prototype03 — Escort. The player moves a formation, not a ship: the
+//! flagship and the ships that follow it each go to their place in the
+//! formation. Three more ships start beside the flagship, on their own. Keys:
 //!
-//! - **W / S**: the flagship moves forward / back along its heading.
-//! - **A / D**: the flagship turns left / right.
-//!
+//! - **W / S**: the formation moves forward / back along its heading.
+//! - **A / D**: the formation turns left / right.
 //! - **1**: a search circle expands from the flagship. The nearest free ship
-//!   it reaches starts following the flagship; if none is reached by its
-//!   range, it stops.
+//!   it reaches starts following; if none is reached by its range, it stops.
 //! - **2**: the most damaged follower stops following.
-//! - **3**: the followers move on to the next formation.
+//! - **3**: the formation changes shape.
 //!
-//! Followers keep in a loose group behind the flagship. The map is the same
-//! as prototype02's, and the battle runs as usual: anything within reach fights.
-
-use std::f32::consts::PI;
+//! The followers keep in their formation ahead of the flagship. The map is the
+//! same as prototype02's, and the battle runs as usual: anything within reach fights.
 
 use super::captains::Skill;
-use super::dominion::{Dominion, Formation, Owner, View};
+use super::dominion::{Dominion, Owner, View};
 use bevy::prelude::Entity;
 
-use crate::sim::components::{Division, InDivision, Order, Ship, Slot};
+use crate::sim::components::{Division, Order, Ship};
 use crate::voronoi::Vec2;
 use crate::voronoi::raster::{Canvas, Rgb};
 
 /// How far beside the home planet the ships start, in world pixels.
 const START_GAP: f32 = 60.0;
-/// The flagship's steering target, ahead of it in its direction of travel.
-const STEER_PX: f32 = 80.0;
-/// How fast the flagship turns, in radians a second.
+/// How fast the formation turns, in radians a second.
 const TURN_RATE: f32 = 2.0;
+/// The formation moves at this share of the flagship's speed, so the ships can keep their places.
+const FORMATION_SPEED_SHARE: f32 = 0.6;
+/// Gap between neighbouring ships in a formation (world pixels): half the old gap.
+const SPACING: f32 = 20.0;
+/// The formations, as slots around the anchor: x is ahead of it, y to its left
+/// (world pixels). The followers take the slots in the order they joined.
+const FORMATIONS: [&[(f32, f32)]; 2] = [
+    // Wedge: two ships either side, a step ahead, and one further ahead.
+    &[(SPACING, SPACING), (SPACING, -SPACING), (2.0 * SPACING, 0.0)],
+    // Column: one ahead of the other.
+    &[(SPACING, 0.0), (2.0 * SPACING, 0.0), (3.0 * SPACING, 0.0)],
+];
 /// The expanding search circle's speed and its range (world pixels).
 pub const PULSE_SPEED: f32 = 240.0;
 pub const PULSE_RANGE: f32 = 200.0;
-/// Followers keep this far behind the flagship.
-const FOLLOW_GAP: f32 = 40.0;
-/// Spread of the followers' slots behind the flagship (radians between them).
-const SLOT_SPREAD: f32 = 0.6;
 // The boid rules, from SpaceCommanders' boids simulation (world pixels and seconds).
 /// Followers closer than this push each other apart.
 const SEPARATION_DIST: f32 = 16.0;
@@ -80,9 +83,11 @@ pub struct Escort {
     pub followers: Vec<u32>,
     /// The search circle's radius in world pixels, while it runs.
     pub pulse: Option<f32>,
-    /// Index into `Formation::PLAYER` for the followers.
+    /// Index into `FORMATIONS`.
     pub formation: usize,
-    /// The flagship's heading in radians (the way it faces and turns).
+    /// Where the formation is: the flagship's place, which the player moves.
+    pub anchor: Vec2,
+    /// The formation's heading in radians (the way it faces and turns).
     pub heading: f32,
     /// This frame's drive: +1 forward, -1 back, 0 to hold still.
     pub throttle: f32,
@@ -121,6 +126,7 @@ impl Escort {
             followers: Vec::new(),
             pulse: None,
             formation: 0,
+            anchor: at,
             heading: dir.to_angle(),
             throttle: 0.0,
             turn: 0.0,
@@ -182,35 +188,19 @@ impl Escort {
         }
     }
 
-    /// The followers move on to the next formation, and placeholders show
-    /// where each one is going.
-    pub fn cycle_formation(&mut self, d: &mut Dominion) {
-        self.formation = (self.formation + 1) % Formation::PLAYER.len();
-        let f = Formation::PLAYER[self.formation];
-        for id in self.followers.clone() {
-            d.set_formation(id, f);
-        }
-        self.ghosts = self.placeholders(d);
+    /// The formation changes shape; placeholders show where the followers are going.
+    pub fn cycle_formation(&mut self) {
+        self.formation = (self.formation + 1) % FORMATIONS.len();
+        self.ghosts = (0..self.followers.len()).map(|k| self.slot_of(k)).collect();
         self.ghost_secs = GHOST_SECS;
     }
 
-    /// Where the followers' ships are going: their formation slots, in world pixels.
-    fn placeholders(&self, d: &mut Dominion) -> Vec<Vec2> {
-        let unit = d.unit();
-        let mut out = Vec::new();
-        for id in &self.followers {
-            let Some(e) = d.fleet(*id).map(|f| f.division) else { continue };
-            let Some(div) = d.world.get::<Division>(e).cloned() else { continue };
-            let slots: Vec<Vec2> = d
-                .world
-                .query::<(&Slot, &InDivision)>()
-                .iter(&d.world)
-                .filter(|(_, idv)| idv.0 == e)
-                .map(|(s, _)| s.0)
-                .collect();
-            out.extend(slots.into_iter().map(|s| div.to_world(s) * unit));
-        }
-        out
+    /// Follower `k`'s place in the current formation, in world pixels.
+    fn slot_of(&self, k: usize) -> Vec2 {
+        let slots = FORMATIONS[self.formation];
+        let (ahead, left) = slots[k.min(slots.len() - 1)];
+        let fwd = Vec2::from_angle(self.heading);
+        self.anchor + fwd * ahead + fwd.perp() * left
     }
 
     /// Counts the placeholders down.
@@ -218,25 +208,24 @@ impl Escort {
         self.ghost_secs = (self.ghost_secs - dt).max(0.0);
     }
 
-    /// Turns the flagship by `turn`, then orders it a little way ahead along
-    /// its heading, facing that way (`throttle` +1 forward, -1 back; 0 holds
-    /// it still).
+    /// Turns the formation by `turn`, moves its anchor `throttle` along the
+    /// heading, and orders the flagship onto the anchor, facing the heading.
     pub fn steer(&mut self, d: &mut Dominion, dt: f32) {
-        let Some((at, _, division)) = Self::flagship_at(d, self.flagship) else { return };
+        let Some((_, _, division)) = Self::flagship_at(d, self.flagship) else { return };
         self.heading += self.turn * TURN_RATE * dt;
-        let ahead = Vec2::new(self.heading.cos(), self.heading.sin());
-        set_order(d, division, at + ahead * self.throttle * STEER_PX, self.heading);
+        let speed = d.tuning.speed * FORMATION_SPEED_SHARE;
+        self.anchor += Vec2::from_angle(self.heading) * self.throttle * speed * dt;
+        set_order(d, division, self.anchor, self.heading);
     }
 
-    /// Moves each follower with the boid rules: it is pulled toward its slot
-    /// behind the flagship, pushed off its neighbours (the other followers and
+    /// Moves each follower with the boid rules: it is pulled toward its place
+    /// in the formation, pushed off its neighbours (the other followers and
     /// the flagship), and turns toward the others' average heading and the
-    /// flagship's. The battle then moves it toward a point a little ahead along
+    /// formation's. The battle then moves it toward a point a little ahead along
     /// its velocity.
     pub fn follow(&mut self, d: &mut Dominion, dt: f32) {
-        let Some((at, facing, _)) = Self::flagship_at(d, self.flagship) else { return };
+        let Some((at, _, _)) = Self::flagship_at(d, self.flagship) else { return };
         let speed = d.tuning.speed;
-        let n = self.followers.len() as f32;
         // Keep one boid per follower.
         let followers = self.followers.clone();
         self.boids.retain(|b| followers.contains(&b.id));
@@ -250,9 +239,9 @@ impl Escort {
             .iter()
             .filter_map(|id| d.fleet(*id).map(|f| (*id, f.pos, Vec2::from_angle(f.facing), f.division)))
             .collect();
-        let flag_heading = Vec2::from_angle(facing);
+        let flag_heading = Vec2::from_angle(self.heading);
         for (k, (id, pos, heading, division)) in snap.iter().enumerate() {
-            let slot = at + Vec2::from_angle(facing + PI + (k as f32 - (n - 1.0) / 2.0) * SLOT_SPREAD) * FOLLOW_GAP;
+            let slot = self.slot_of(k);
             let Some(b) = self.boids.iter_mut().find(|b| b.id == *id) else { continue };
             let to_slot = slot - *pos;
             let dist = to_slot.length();

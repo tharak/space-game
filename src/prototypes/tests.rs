@@ -1227,23 +1227,45 @@ mod escort_tests {
     }
 
     #[test]
-    fn key_three_moves_the_followers_on_to_the_next_formation() {
+    fn key_three_changes_the_formation_shape() {
+        let (_d, mut es) = start();
+        let before = es.formation;
+        es.cycle_formation();
+        assert_ne!(es.formation, before);
+    }
+
+    #[test]
+    fn followers_settle_in_tight_slots_ahead_of_the_flagship() {
         let (mut d, mut es) = start();
-        es.start_pulse();
-        pulse_out(&d, &mut es);
-        let f = es.followers[0];
-        es.cycle_formation(&mut d);
-        assert_eq!(d.fleet(f).unwrap().formation, Formation::PLAYER[1]);
+        for _ in 0..3 {
+            es.start_pulse();
+            pulse_out(&d, &mut es);
+        }
+        assert_eq!(es.followers.len(), 3);
+        // Hold still and let the formation settle.
+        for _ in 0..300 {
+            es.steer(&mut d, 0.1);
+            es.follow(&mut d, 0.1);
+            d.step(0.1);
+        }
+        let fwd = Vec2::from_angle(es.heading);
+        let flag = d.fleet(es.flagship).unwrap().pos;
+        for id in &es.followers {
+            let p = d.fleet(*id).unwrap().pos;
+            let rel = p - flag;
+            assert!(rel.dot(fwd) > 0.0, "a follower is behind the flagship: {rel:?}");
+            assert!(rel.length() < 4.0 * 20.0, "a follower is {} px away", rel.length());
+        }
     }
 
     #[test]
     fn a_formation_change_shows_placeholders_for_a_while() {
-        let (mut d, mut es) = start();
+        let (d, mut es) = start();
         es.start_pulse();
         pulse_out(&d, &mut es);
         es.start_pulse();
         pulse_out(&d, &mut es);
-        es.cycle_formation(&mut d);
+        es.cycle_formation();
         assert_eq!(es.ghosts.len(), es.followers.len(), "one placeholder a follower");
         assert!(es.ghost_secs > 0.0);
         es.age(GHOST_SECS + 0.1);
