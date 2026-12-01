@@ -110,8 +110,8 @@ pub const UNREST_STEP_SECS: f32 = 0.5;
 pub const UNREST_SMOOTH_SECS: f32 = 10.0;
 /// Model steps the home planets' people take before the game starts.
 pub const WARM_UP_STEPS: usize = 40;
-/// Most cops a planet's model gets.
-pub const MAX_COPS: usize = 200;
+/// Most cops a planet's model gets (five ships' worth at `cops_per_ship`).
+pub const MAX_COPS: usize = 400;
 /// Seconds for a size-1 planet to build one garrison ship from its parts (size 3
 /// is 3× faster). A planet that has gone independent builds its garrison this way.
 pub const GARRISON_BUILD_SECS: f32 = 15.0;
@@ -237,7 +237,7 @@ impl Default for Tuning {
             morale_damage: 0.5,
             morale_capture: 0.1,
             morale_kill: 0.01,
-            cops_per_ship: 40.0,
+            cops_per_ship: 80.0,
             war_hardship: 0.3,
             revolt_share: 0.25,
         }
