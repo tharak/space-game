@@ -1,5 +1,8 @@
-//! prototype03 — Escort. The player controls one flagship (WASD); three more
-//! ships start beside it, on their own. Keys:
+//! prototype03 — Escort. The player controls one flagship; three more ships
+//! start beside it, on their own. Keys:
+//!
+//! - **W / S**: the flagship moves forward / back along its heading.
+//! - **A / D**: the flagship turns left / right.
 //!
 //! - **1**: a search circle expands from the flagship. The nearest free ship
 //!   it reaches starts following the flagship; if none is reached by its
@@ -24,6 +27,8 @@ use crate::voronoi::raster::{Canvas, Rgb};
 const START_GAP: f32 = 60.0;
 /// The flagship's steering target, ahead of it in its direction of travel.
 const STEER_PX: f32 = 80.0;
+/// How fast the flagship turns, in radians a second.
+const TURN_RATE: f32 = 2.0;
 /// The expanding search circle's speed and its range (world pixels).
 pub const PULSE_SPEED: f32 = 240.0;
 pub const PULSE_RANGE: f32 = 200.0;
@@ -77,8 +82,12 @@ pub struct Escort {
     pub pulse: Option<f32>,
     /// Index into `Formation::PLAYER` for the followers.
     pub formation: usize,
-    /// Steering this frame (unit length, or zero to stop).
-    pub dir: Vec2,
+    /// The flagship's heading in radians (the way it faces and turns).
+    pub heading: f32,
+    /// This frame's drive: +1 forward, -1 back, 0 to hold still.
+    pub throttle: f32,
+    /// This frame's turn: +1 right, -1 left, 0 to keep the heading.
+    pub turn: f32,
     /// The followers' boid state, one per follower.
     pub boids: Vec<Boid>,
     /// Placeholder positions (world pixels) where the followers are going
@@ -106,7 +115,19 @@ impl Escort {
                 d.add_fleet(owner, at + side * off - dir * 40.0, dir.to_angle(), 1, None)
             })
             .collect();
-        Some(Escort { flagship, ships, followers: Vec::new(), pulse: None, formation: 0, dir: Vec2::ZERO, boids: Vec::new(), ghosts: Vec::new(), ghost_secs: 0.0 })
+        Some(Escort {
+            flagship,
+            ships,
+            followers: Vec::new(),
+            pulse: None,
+            formation: 0,
+            heading: dir.to_angle(),
+            throttle: 0.0,
+            turn: 0.0,
+            boids: Vec::new(),
+            ghosts: Vec::new(),
+            ghost_secs: 0.0,
+        })
     }
 
     fn flagship_at(d: &Dominion, id: u32) -> Option<(Vec2, f32, Entity)> {
@@ -197,12 +218,14 @@ impl Escort {
         self.ghost_secs = (self.ghost_secs - dt).max(0.0);
     }
 
-    /// Orders the flagship a little way along the steering direction (or
-    /// holds it still).
-    pub fn steer(&self, d: &mut Dominion) {
-        let Some((at, facing, division)) = Self::flagship_at(d, self.flagship) else { return };
-        let to = at + self.dir * STEER_PX;
-        set_order(d, division, to, facing);
+    /// Turns the flagship by `turn`, then orders it a little way ahead along
+    /// its heading, facing that way (`throttle` +1 forward, -1 back; 0 holds
+    /// it still).
+    pub fn steer(&mut self, d: &mut Dominion, dt: f32) {
+        let Some((at, _, division)) = Self::flagship_at(d, self.flagship) else { return };
+        self.heading += self.turn * TURN_RATE * dt;
+        let ahead = Vec2::new(self.heading.cos(), self.heading.sin());
+        set_order(d, division, at + ahead * self.throttle * STEER_PX, self.heading);
     }
 
     /// Moves each follower with the boid rules: it is pulled toward its slot

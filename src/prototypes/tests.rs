@@ -1255,15 +1255,53 @@ mod escort_tests {
         let (mut d, mut es) = start();
         es.start_pulse();
         pulse_out(&d, &mut es);
-        es.dir = Vec2::new(1.0, 0.0);
+        es.throttle = 1.0;
         for _ in 0..200 {
-            es.steer(&mut d);
+            es.steer(&mut d, 0.1);
             es.follow(&mut d, 0.1);
             d.step(0.1);
         }
         let flag = d.fleet(es.flagship).unwrap().pos;
         let follower = d.fleet(es.followers[0]).unwrap().pos;
         assert!(flag.distance(follower) < 150.0, "{} px behind", flag.distance(follower));
+    }
+
+    #[test]
+    fn w_moves_the_flagship_along_its_heading_not_up_the_map() {
+        let (mut d, mut es) = start();
+        es.start_pulse();
+        pulse_out(&d, &mut es);
+        // Face east (+x), then drive forward: the flagship goes east and not up (-y).
+        es.heading = 0.0;
+        es.throttle = 1.0;
+        let before = d.fleet(es.flagship).unwrap().pos;
+        for _ in 0..100 {
+            es.steer(&mut d, 0.1);
+            d.step(0.1);
+        }
+        let after = d.fleet(es.flagship).unwrap().pos;
+        let (dx, dy) = (after.x - before.x, after.y - before.y);
+        assert!(dx > 0.0 && dx > dy.abs() * 4.0, "moved ({dx}, {dy}) with the heading east");
+    }
+
+    #[test]
+    fn a_and_d_turn_the_heading_and_s_drives_back() {
+        let (mut d, mut es) = start();
+        es.start_pulse();
+        pulse_out(&d, &mut es);
+        let h0 = es.heading;
+        es.turn = 1.0;
+        es.steer(&mut d, 0.5);
+        assert!((es.heading - (h0 + 1.0)).abs() < 1e-5, "turning right adds TURN_RATE a second");
+        es.turn = 0.0;
+        es.heading = 0.0;
+        es.throttle = -1.0;
+        let before = d.fleet(es.flagship).unwrap().pos;
+        for _ in 0..100 {
+            es.steer(&mut d, 0.1);
+            d.step(0.1);
+        }
+        assert!(d.fleet(es.flagship).unwrap().pos.x < before.x, "backing up while facing east goes west");
     }
 }
 

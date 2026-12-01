@@ -510,7 +510,7 @@ pub fn setup_labs(mut commands: Commands, mut images: ResMut<Assets<Image>>, cfg
                 card_title(
                     p,
                     "prototype03 — Escort",
-                    "The player's flagship and three ships on the prototype02 map. Only the flagship is the player's: WASD steers it. \
+                    "The player's flagship and three ships on the prototype02 map. Only the flagship is the player's: W and S move it forward and back along its heading, A and D turn it. \
                      Key 1 grows a search circle from the flagship; the nearest free ship it reaches starts following. Key 2 \
                      stops the most damaged follower following. Key 3 moves the followers on to the next formation. Anything within \
                      reach fights as usual.",
@@ -1164,7 +1164,7 @@ pub fn handle_lab_buttons(
                 let dt = time.delta_secs().min(0.1) * proto.speed as f32;
                 if let Some(es) = proto.escort.as_mut() {
                     es.pulse_tick(&proto.d, dt);
-                    es.steer(&mut proto.d);
+                    es.steer(&mut proto.d, dt);
                     es.follow(&mut proto.d, dt);
                     es.age(dt);
                 }
@@ -1173,7 +1173,8 @@ pub fn handle_lab_buttons(
         }
     }
 
-    /// prototype03's keys: WASD steers the flagship; 1 starts the search
+    /// prototype03's keys: W/S drive the flagship along its heading, A/D turn
+    /// it; 1 starts the search
     /// circle, 2 drops the most damaged follower, 3 changes formation.
     pub fn escort_keys(keys: Res<ButtonInput<KeyCode>>, phase: Res<Phase>, mut labs: ResMut<Labs>) {
         if !on_start(&phase) {
@@ -1182,20 +1183,9 @@ pub fn handle_lab_buttons(
         let Some(proto) = labs.protos.get_mut(2) else { return };
         let Proto { d, escort, .. } = proto;
         let Some(es) = escort.as_mut() else { return };
-        let mut v = MapVec::ZERO;
-        if keys.pressed(KeyCode::KeyW) {
-            v.y -= 1.0;
-        }
-        if keys.pressed(KeyCode::KeyS) {
-            v.y += 1.0;
-        }
-        if keys.pressed(KeyCode::KeyA) {
-            v.x -= 1.0;
-        }
-        if keys.pressed(KeyCode::KeyD) {
-            v.x += 1.0;
-        }
-        es.dir = v.normalize_or_zero();
+        let axis = |plus: KeyCode, minus: KeyCode| keys.pressed(plus) as i32 as f32 - keys.pressed(minus) as i32 as f32;
+        es.throttle = axis(KeyCode::KeyW, KeyCode::KeyS);
+        es.turn = axis(KeyCode::KeyD, KeyCode::KeyA);
         if keys.just_pressed(KeyCode::Digit1) {
             es.start_pulse();
         }
@@ -1270,7 +1260,7 @@ pub fn handle_lab_buttons(
                 proto.camera,
                 proto.d.tuning,
                 proto.d.fleets.iter().map(|f| (f.id, f.pos, f.facing, f.ships, f.formation, f.dest)).collect::<Vec<_>>(),
-                proto.escort.as_ref().map(|e| (e.pulse, e.followers.clone(), e.dir, e.ghost_secs.ceil() as u32))
+                proto.escort.as_ref().map(|e| (e.pulse, e.followers.clone(), e.heading, e.ghost_secs.ceil() as u32))
             );
             if key != proto.view.key && proto.since_render >= 0.04 {
                 let bg_key = format!("{}|{:?}|{bg_step}", proto.d.background_key(), proto.camera);
