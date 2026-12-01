@@ -537,6 +537,8 @@ pub fn battle_tuning(t: &Tuning) -> BattleTuning {
         div_turn_rate: 1.2,
         ship_turn_rate: 3.0,
         cooldown: base.cooldown / t.combat_speed.max(0.05),
+        // Wide enough apart on the map that each ship reads as a ship, not a blob.
+        spacing: base.spacing * 2.2,
         ..base
     }
 }
@@ -2571,7 +2573,7 @@ pub fn render(d: &Dominion, background: &Canvas, view: &View, opts: &DrawOptions
         let a = (1.0 - age / SHOT_SECS).clamp(0.0, 1.0) * if *hit { 0.95 } else { 0.35 };
         c.line(view.to_screen(*from), view.to_screen(*to), if *hit { 1.5 } else { 1.0 }, col, a);
     }
-    let dart_scale = (0.32 * d.scale() * z).max(0.35);
+    let dart_scale = (0.5 * d.scale() * z).max(0.6);
     for (i, f) in d.fleets.iter().enumerate().filter(|_| opts.fleets) {
         let ships: Vec<(Vec2, f32)> = f.ship_px.iter().map(|(p, h)| (view.to_screen(*p), *h)).collect();
         let centre = view.to_screen(f.pos);
